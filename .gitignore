@@ -1,0 +1,23 @@
+# Secrets & environment
+.env
+*.env
+src/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/
+
+# Uploaded runtime files
+data/uploads/*
+!data/uploads/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db
