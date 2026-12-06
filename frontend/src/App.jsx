@@ -13,15 +13,19 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Moon,
   PanelLeftClose,
   Plus,
   RefreshCw,
   SquarePen,
+  Sun,
   Trash2,
   UploadCloud,
   X,
 } from "lucide-react";
 import { apiUrl, getSupabaseClient } from "./supabaseClient";
+
+const APP_VERSION = "v2.0";
 
 const STARTER_CARDS = [
   {
@@ -104,7 +108,22 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [copiedIndex, setCopiedIndex] = useState(null);
   const [expandedSource, setExpandedSource] = useState({});
-  const [backendOnline, setBackendOnline] = useState(null);
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("askbase-theme") || "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("askbase-theme", theme);
+    } catch {
+      // Ignore storage failures
+    }
+  }, [theme]);
 
   const authHeaders = useCallback(
     (extra = {}) => ({
@@ -117,15 +136,6 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let subscription = null;
-
-    fetch(apiUrl("/api/health"))
-      .then((res) => res.ok)
-      .then((ok) => {
-        if (active) setBackendOnline(ok);
-      })
-      .catch(() => {
-        if (active) setBackendOnline(false);
-      });
 
     getSupabaseClient()
       .then(async (supabase) => {
@@ -441,6 +451,20 @@ export default function App() {
     }
   }
 
+  const toggleTheme = () => setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+
+  const themeToggleBtn = (
+    <button
+      type="button"
+      className="icon-btn"
+      onClick={toggleTheme}
+      title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+    >
+      {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+    </button>
+  );
+
   if (!authReady) {
     return (
       <div className="auth-screen">
@@ -449,6 +473,7 @@ export default function App() {
           <h1>AskBase</h1>
           <p>Loading your workspace...</p>
         </div>
+        <div className="version-badge">{APP_VERSION}</div>
       </div>
     );
   }
@@ -456,6 +481,7 @@ export default function App() {
   if (!session) {
     return (
       <div className="auth-screen">
+        <div className="auth-theme-toggle">{themeToggleBtn}</div>
         <div className="auth-card">
           <AskBaseLogo size={60} />
           <h1>AskBase</h1>
@@ -478,6 +504,7 @@ export default function App() {
             </div>
           )}
         </div>
+        <div className="version-badge">{APP_VERSION}</div>
       </div>
     );
   }
@@ -764,20 +791,7 @@ export default function App() {
               <Database size={13} />
               {documents.length} docs • {totalChunks} chunks
             </span>
-            <div className="status-pill">
-              <span
-                className={`dot ${
-                  backendOnline === true ? "online" : backendOnline === false ? "offline" : ""
-                }`}
-              />
-              <span>
-                {backendOnline === true
-                  ? "Connected"
-                  : backendOnline === false
-                  ? "Offline"
-                  : "Connecting..."}
-              </span>
-            </div>
+            {themeToggleBtn}
           </div>
         </header>
 
@@ -982,6 +996,7 @@ export default function App() {
           </div>
         </div>
       </main>
+      <div className="version-badge">{APP_VERSION}</div>
     </div>
   );
 }

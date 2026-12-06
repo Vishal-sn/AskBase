@@ -12,10 +12,46 @@
   --blue: #a8c7fa;
   --blue-hover: #8ab4f8;
   --blue-ink: #062e6f;
+  --active-tint: rgba(168, 199, 250, 0.14);
+  --dropzone-bg: rgba(168, 199, 250, 0.04);
+  --dropzone-bg-hover: rgba(168, 199, 250, 0.1);
+  --banner-success-bg: rgba(109, 213, 140, 0.12);
+  --banner-success-text: #a8dab5;
+  --banner-error-bg: rgba(242, 139, 130, 0.14);
+  --banner-error-text: #f6aea9;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.24);
   --gemini-grad: linear-gradient(135deg, #4285f4 0%, #9b72cb 50%, #d96570 100%);
   --success: #6dd58c;
   --error: #f28b82;
   --font: "Google Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f0f4f9;
+  --surface-elevated: #e4eaf3;
+  --surface-hover: #d8e0ec;
+  --border: rgba(31, 31, 31, 0.1);
+  --border-strong: rgba(31, 31, 31, 0.22);
+  --text: #1f1f1f;
+  --text-soft: #444746;
+  --muted: #747775;
+  --blue: #0b57d0;
+  --blue-hover: #0842a0;
+  --blue-ink: #ffffff;
+  --active-tint: rgba(11, 87, 208, 0.12);
+  --dropzone-bg: rgba(11, 87, 208, 0.04);
+  --dropzone-bg-hover: rgba(11, 87, 208, 0.1);
+  --banner-success-bg: rgba(20, 108, 46, 0.1);
+  --banner-success-text: #146c2e;
+  --banner-error-bg: rgba(179, 38, 30, 0.1);
+  --banner-error-text: #b3261e;
+  --scrollbar-thumb: rgba(31, 31, 31, 0.18);
+  --scrollbar-thumb-hover: rgba(31, 31, 31, 0.32);
+  --success: #146c2e;
+  --error: #b3261e;
 }
 
 * {
@@ -44,12 +80,12 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--scrollbar-thumb);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--scrollbar-thumb-hover);
 }
 
 .app-shell {
@@ -165,12 +201,12 @@ body,
 }
 
 .dropzone {
-  border: 1px dashed rgba(168, 199, 250, 0.28);
+  border: 1px dashed var(--border-strong);
   border-radius: 16px;
   padding: 14px 12px;
   text-align: center;
   cursor: pointer;
-  background: rgba(168, 199, 250, 0.04);
+  background: var(--dropzone-bg);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -180,7 +216,7 @@ body,
 
 .dropzone:hover,
 .dropzone.dragging {
-  background: rgba(168, 199, 250, 0.1);
+  background: var(--dropzone-bg-hover);
   border-color: var(--blue);
 }
 
@@ -280,13 +316,13 @@ body,
 }
 
 .banner.success {
-  background: rgba(109, 213, 140, 0.12);
-  color: #a8dab5;
+  background: var(--banner-success-bg);
+  color: var(--banner-success-text);
 }
 
 .banner.error {
-  background: rgba(242, 139, 130, 0.14);
-  color: #f6aea9;
+  background: var(--banner-error-bg);
+  color: var(--banner-error-text);
 }
 
 .doc-list {
@@ -457,7 +493,7 @@ body,
 }
 
 .chat-history-item.active {
-  background: rgba(168, 199, 250, 0.14);
+  background: var(--active-tint);
   color: var(--blue);
   font-weight: 500;
 }
@@ -489,6 +525,13 @@ body,
   display: grid;
   place-items: center;
   padding: 24px;
+  position: relative;
+}
+
+.auth-theme-toggle {
+  position: fixed;
+  top: 16px;
+  right: 20px;
 }
 
 .auth-card {
@@ -818,7 +861,7 @@ input[type="range"] {
 .markdown-body h3 {
   margin: 16px 0 8px;
   font-weight: 600;
-  color: #fff;
+  color: var(--text);
 }
 
 .markdown-body ul,
@@ -1078,6 +1121,21 @@ input[type="range"] {
   text-align: center;
   font-size: 0.72rem;
   color: var(--muted);
+}
+
+.version-badge {
+  position: fixed;
+  right: 16px;
+  bottom: 12px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  z-index: 20;
+  user-select: none;
 }
 
 .spin {
