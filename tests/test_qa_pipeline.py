@@ -10,6 +10,7 @@ def _ensure_stubbed_dependencies():
     if "supabase" not in sys.modules:
         sb_mod = types.ModuleType("supabase")
         sb_mod.create_client = MagicMock(return_value=MagicMock())
+        sb_mod.ClientOptions = MagicMock()
         sys.modules["supabase"] = sb_mod
 
 

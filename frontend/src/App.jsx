@@ -10,7 +10,9 @@ import {
   Database,
   FileText,
   Lightbulb,
+  LogOut,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   Plus,
   RefreshCw,
@@ -19,9 +21,7 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
-
-const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-const apiUrl = (path) => `${API_BASE}${path}`;
+import { apiUrl, getSupabaseClient } from "./supabaseClient";
 
 const STARTER_CARDS = [
   {
@@ -50,10 +50,38 @@ function AskBaseLogo({ size = 24, className = "" }) {
   );
 }
 
+function GoogleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09A6.97 6.97 0 0 1 5.48 12c0-.72.13-1.43.36-2.09V7.07H2.18A10.97 10.97 0 0 0 1 12c0 1.77.43 3.45 1.18 4.93l3.66-2.84z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84C6.71 7.31 9.14 5.38 12 5.38z"
+      />
+    </svg>
+  );
+}
+
 export default function App() {
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const chatEndRef = useRef(null);
+
+  const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState("");
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [queuedFiles, setQueuedFiles] = useState([]);
@@ -67,6 +95,10 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [deletingName, setDeletingName] = useState(null);
 
+  const [chats, setChats] = useState([]);
+  const [activeChatId, setActiveChatId] = useState(null);
+  const [loadingChat, setLoadingChat] = useState(false);
+
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [messages, setMessages] = useState([]);
@@ -74,10 +106,60 @@ export default function App() {
   const [expandedSource, setExpandedSource] = useState({});
   const [backendOnline, setBackendOnline] = useState(null);
 
+  const authHeaders = useCallback(
+    (extra = {}) => ({
+      ...extra,
+      ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+    }),
+    [session?.access_token]
+  );
+
+  useEffect(() => {
+    let active = true;
+    let subscription = null;
+
+    fetch(apiUrl("/api/health"))
+      .then((res) => res.ok)
+      .then((ok) => {
+        if (active) setBackendOnline(ok);
+      })
+      .catch(() => {
+        if (active) setBackendOnline(false);
+      });
+
+    getSupabaseClient()
+      .then(async (supabase) => {
+        const { data, error } = await supabase.auth.getSession();
+        if (!active) return;
+        if (error) setAuthError(error.message);
+        setSession(data?.session || null);
+        setAuthReady(true);
+
+        const listener = supabase.auth.onAuthStateChange((_event, nextSession) => {
+          if (!active) return;
+          setSession(nextSession || null);
+        });
+        subscription = listener.data.subscription;
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAuthError(err.message);
+        setAuthReady(true);
+      });
+
+    return () => {
+      active = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
   const fetchDocuments = useCallback(async () => {
+    if (!session?.access_token) return;
     setLoadingDocs(true);
     try {
-      const res = await fetch(apiUrl("/api/documents"));
+      const res = await fetch(apiUrl("/api/documents"), {
+        headers: authHeaders(),
+      });
       if (!res.ok) throw new Error("Could not fetch documents");
       const data = await res.json();
       setDocuments(data.documents || []);
@@ -86,24 +168,36 @@ export default function App() {
     } finally {
       setLoadingDocs(false);
     }
-  }, []);
+  }, [session?.access_token, authHeaders]);
+
+  const fetchChats = useCallback(async () => {
+    if (!session?.access_token) return;
+    try {
+      const res = await fetch(apiUrl("/api/chats"), {
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error("Could not fetch chats");
+      const data = await res.json();
+      setChats(data.chats || []);
+    } catch {
+      // Keep existing list if backend is temporarily unreachable
+    }
+  }, [session?.access_token, authHeaders]);
 
   useEffect(() => {
-    let active = true;
-    fetch(apiUrl("/api/health"))
-      .then((res) => res.ok)
-      .then((ok) => {
-        if (!active) return;
-        setBackendOnline(ok);
-        if (ok) fetchDocuments();
-      })
-      .catch(() => {
-        if (active) setBackendOnline(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [fetchDocuments]);
+    if (session?.access_token) {
+      fetchDocuments();
+      fetchChats();
+    } else {
+      setDocuments([]);
+      setChats([]);
+      setActiveChatId(null);
+      setMessages([]);
+      setQueuedFiles([]);
+      setUploadBanner(null);
+      setExpandedSource({});
+    }
+  }, [session?.access_token, fetchDocuments, fetchChats]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -115,6 +209,77 @@ export default function App() {
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
   }, [question]);
+
+  async function handleGoogleLogin() {
+    setAuthLoading(true);
+    setAuthError("");
+    try {
+      const supabase = await getSupabaseClient();
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: window.location.origin,
+        },
+      });
+      if (error) throw error;
+    } catch (err) {
+      setAuthError(err.message);
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleSignOut() {
+    try {
+      const supabase = await getSupabaseClient();
+      await supabase.auth.signOut();
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function openChat(chatId) {
+    if (!session?.access_token || chatId === activeChatId) return;
+    setLoadingChat(true);
+    try {
+      const res = await fetch(apiUrl(`/api/chats/${chatId}`), {
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load chat.");
+      setActiveChatId(chatId);
+      setMessages(data.messages || []);
+      setExpandedSource({});
+    } catch (err) {
+      setUploadBanner({ type: "error", text: err.message });
+    } finally {
+      setLoadingChat(false);
+    }
+  }
+
+  async function handleDeleteChat(chatId, e) {
+    e.stopPropagation();
+    try {
+      const res = await fetch(apiUrl(`/api/chats/${chatId}`), {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to delete chat.");
+      setChats((prev) => prev.filter((c) => c.id !== chatId));
+      if (activeChatId === chatId) {
+        setActiveChatId(null);
+        setMessages([]);
+        setExpandedSource({});
+      }
+    } catch (err) {
+      setUploadBanner({ type: "error", text: err.message });
+    }
+  }
+
+  function handleNewChat() {
+    setActiveChatId(null);
+    setMessages([]);
+    setExpandedSource({});
+  }
 
   function handleSelectFiles(fileList) {
     if (!fileList?.length) return;
@@ -157,6 +322,7 @@ export default function App() {
 
         const res = await fetch(apiUrl("/api/upload"), {
           method: "POST",
+          headers: authHeaders(),
           body: formData,
         });
         const data = await res.json();
@@ -186,7 +352,10 @@ export default function App() {
     setDeletingName(documentName);
     try {
       const encoded = encodeURIComponent(documentName);
-      const res = await fetch(apiUrl(`/api/documents/${encoded}`), { method: "DELETE" });
+      const res = await fetch(apiUrl(`/api/documents/${encoded}`), {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Delete failed.");
       setDocuments((prev) => prev.filter((d) => d.document_name !== documentName));
@@ -213,12 +382,20 @@ export default function App() {
     try {
       const res = await fetch(apiUrl("/api/ask"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: cleaned, top_k: 5 }),
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          question: cleaned,
+          top_k: 5,
+          chat_id: activeChatId,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || "Failed to get answer.");
+      }
+
+      if (data.chat_id && data.chat_id !== activeChatId) {
+        setActiveChatId(data.chat_id);
       }
 
       setMessages((prev) => [
@@ -229,6 +406,7 @@ export default function App() {
           sources: data.sources || [],
         },
       ]);
+      await fetchChats();
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -260,6 +438,52 @@ export default function App() {
     }
   }
 
+  if (!authReady) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <AskBaseLogo size={54} className="sparkle-spin" />
+          <h1>AskBase</h1>
+          <p>Loading your workspace...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <AskBaseLogo size={60} />
+          <h1>AskBase</h1>
+          <p>
+            Sign in with Google to keep your own private PDFs, vector index, and chat history.
+          </p>
+          <button
+            type="button"
+            className="google-btn"
+            disabled={authLoading}
+            onClick={handleGoogleLogin}
+          >
+            <GoogleIcon />
+            {authLoading ? "Redirecting to Google..." : "Continue with Google"}
+          </button>
+          {authError && (
+            <div className="banner error" style={{ width: "100%", textAlign: "left" }}>
+              <AlertCircle size={15} />
+              <span>{authError}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const user = session.user;
+  const meta = user?.user_metadata || {};
+  const displayName = meta.full_name || meta.name || user?.email || "User";
+  const firstName = displayName.split(" ")[0];
+  const avatarUrl = meta.avatar_url || meta.picture;
   const totalChunks = documents.reduce((sum, doc) => sum + (doc.chunks || 0), 0);
 
   return (
@@ -280,15 +504,48 @@ export default function App() {
         <button
           type="button"
           className="new-chat-btn"
-          disabled={messages.length === 0}
-          onClick={() => {
-            setMessages([]);
-            setExpandedSource({});
-          }}
+          disabled={messages.length === 0 && activeChatId === null}
+          onClick={handleNewChat}
         >
           <SquarePen size={16} />
           New chat
         </button>
+
+        {chats.length > 0 && (
+          <section className="side-section">
+            <div className="side-section-head">
+              <span className="side-label">Recent Chats</span>
+            </div>
+            <ul className="chat-history-list">
+              {chats.map((chat) => (
+                <li
+                  key={chat.id}
+                  className={`chat-history-item ${activeChatId === chat.id ? "active" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="chat-history-btn"
+                    onClick={() => openChat(chat.id)}
+                    title={chat.title}
+                  >
+                    <MessageSquare size={13} style={{ flexShrink: 0 }} />
+                    <span className="chat-history-title">{chat.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    style={{ width: 24, height: 24 }}
+                    onClick={(e) => handleDeleteChat(chat.id, e)}
+                    title="Delete chat"
+                    aria-label={`Delete ${chat.title}`}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <section className="side-section">
           <div className="side-section-head">
@@ -387,7 +644,7 @@ export default function App() {
               style={{ width: 28, height: 28 }}
               onClick={fetchDocuments}
               disabled={loadingDocs}
-              title="Refresh from Supabase"
+              title="Refresh documents"
             >
               <RefreshCw size={13} className={loadingDocs ? "spin" : ""} />
             </button>
@@ -395,7 +652,7 @@ export default function App() {
 
           {documents.length === 0 ? (
             <div className="empty-docs">
-              {loadingDocs ? "Loading documents..." : "No PDFs indexed yet."}
+              {loadingDocs ? "Loading documents..." : "No PDFs uploaded yet."}
             </div>
           ) : (
             <ul className="doc-list">
@@ -447,6 +704,36 @@ export default function App() {
             </ul>
           )}
         </section>
+
+        <div className="sidebar-footer">
+          <div className="profile-chip">
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={displayName} className="profile-avatar" />
+            ) : (
+              <div className="profile-avatar">{firstName[0]?.toUpperCase() || "U"}</div>
+            )}
+            <div className="profile-meta">
+              <div className="profile-name" title={displayName}>
+                {displayName}
+              </div>
+              {user?.email && (
+                <div className="profile-email" title={user.email}>
+                  {user.email}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={handleSignOut}
+            title="Sign out"
+            aria-label="Sign out"
+          >
+            <LogOut size={16} />
+          </button>
+        </div>
       </aside>
 
       <main className="main">
@@ -492,10 +779,17 @@ export default function App() {
         </header>
 
         <div className="chat-scroll">
-          {messages.length === 0 ? (
+          {loadingChat ? (
+            <div className="welcome-wrap">
+              <div className="thinking-text">
+                <AskBaseLogo size={24} className="sparkle-spin" />
+                Loading chat history...
+              </div>
+            </div>
+          ) : messages.length === 0 ? (
             <div className="welcome-wrap">
               <div className="welcome-hero">
-                <h2>Hello, welcome to AskBase</h2>
+                <h2>Hello, {firstName}</h2>
                 <p>What would you like to find in your documents today?</p>
               </div>
 
@@ -562,7 +856,9 @@ export default function App() {
                             }
                           >
                             <FileText size={13} />
-                            {selectedSourceIdx ? `Hide sources (${msg.sources.length})` : `Sources (${msg.sources.length})`}
+                            {selectedSourceIdx
+                              ? `Hide sources (${msg.sources.length})`
+                              : `Sources (${msg.sources.length})`}
                           </button>
                         )}
                       </div>
@@ -678,8 +974,7 @@ export default function App() {
             </form>
 
             <div className="composer-disclaimer">
-              AskBase retrieves context from Supabase and answers using Gemini. Double-check cited
-              pages.
+              AskBase answers from your private documents using Gemini. Double-check cited pages.
             </div>
           </div>
         </div>

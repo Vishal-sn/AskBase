@@ -3,12 +3,13 @@ from src.retriever import format_context, retrieve_chunks
 from src.llm import generate_answer
 
 
-def answer_question(question, match_count=5, min_similarity=None, model=None):
+def answer_question(question, match_count=5, min_similarity=None, model=None, db_client=None):
     """Run the full RAG query + LLM Q&A pipeline for a user question."""
     chunks = retrieve_chunks(
         question,
         match_count=match_count,
         min_similarity=min_similarity,
+        db_client=db_client,
     )
 
     if not chunks:

@@ -9,7 +9,18 @@ from starlette.staticfiles import StaticFiles
 
 from src.ingest import ingest_pdf_bytes
 from src.qa import answer_question
-from src.supabase_client import delete_document, list_documents
+from src.supabase_client import (
+    append_chat_exchange,
+    create_chat,
+    delete_chat,
+    delete_document,
+    get_chat_with_messages,
+    get_public_supabase_config,
+    get_scoped_client,
+    get_user_from_token,
+    list_chats,
+    list_documents,
+)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST_DIR = ROOT_DIR / "frontend" / "dist"
@@ -25,30 +36,67 @@ def validate_uploaded_pdf(filename, data):
     return safe_name
 
 
+def _extract_bearer_token(request):
+    auth_header = request.headers.get("authorization") or ""
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return ""
+
+
+async def _require_user(request):
+    token = _extract_bearer_token(request)
+    if not token:
+        return None, None, JSONResponse({"error": "Authentication required."}, status_code=401)
+    try:
+        user = await run_in_threadpool(get_user_from_token, token)
+    except Exception:
+        return None, None, JSONResponse({"error": "Invalid or expired session."}, status_code=401)
+    db_client = get_scoped_client(token)
+    return user, db_client, None
+
+
 async def health(_request):
     return JSONResponse({"status": "ok"})
 
 
-async def get_documents(_request):
+async def auth_config(_request):
     try:
-        docs = await run_in_threadpool(list_documents)
+        config = get_public_supabase_config()
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
+    return JSONResponse(config, status_code=200)
+
+
+async def get_documents(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    try:
+        docs = await run_in_threadpool(list_documents, user["id"], db_client)
     except Exception as exc:
         return JSONResponse({"error": f"Failed to load documents: {exc}"}, status_code=500)
     return JSONResponse({"documents": docs}, status_code=200)
 
 
 async def remove_document(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
     document_name = request.path_params.get("document_name", "").strip()
     if not document_name:
         return JSONResponse({"error": "Document name is required."}, status_code=400)
     try:
-        deleted = await run_in_threadpool(delete_document, document_name)
+        deleted = await run_in_threadpool(delete_document, document_name, user["id"], db_client)
     except Exception as exc:
         return JSONResponse({"error": f"Failed to delete document: {exc}"}, status_code=500)
     return JSONResponse({"document_name": document_name, "deleted_chunks": deleted}, status_code=200)
 
 
 async def upload_pdf(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+
     form = await request.form()
     uploaded = form.get("file")
     if uploaded is None or not hasattr(uploaded, "read"):
@@ -64,7 +112,13 @@ async def upload_pdf(request):
         return JSONResponse({"error": str(exc)}, status_code=400)
 
     try:
-        summary = await run_in_threadpool(ingest_pdf_bytes, safe_name, data)
+        summary = await run_in_threadpool(
+            ingest_pdf_bytes,
+            safe_name,
+            data,
+            user["id"],
+            db_client,
+        )
     except Exception as exc:
         return JSONResponse({"error": f"Failed to ingest PDF: {exc}"}, status_code=500)
 
@@ -77,29 +131,133 @@ async def upload_pdf(request):
     return JSONResponse(summary, status_code=200)
 
 
+async def get_chats(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    try:
+        chats = await run_in_threadpool(list_chats, user["id"], db_client)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to load chats: {exc}"}, status_code=500)
+    return JSONResponse({"chats": chats}, status_code=200)
+
+
+async def new_chat(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    title = "New chat"
+    try:
+        payload = await request.json()
+        if isinstance(payload, dict) and payload.get("title"):
+            title = str(payload["title"]).strip() or "New chat"
+    except Exception:
+        pass
+    try:
+        chat = await run_in_threadpool(create_chat, user["id"], title, db_client)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to create chat: {exc}"}, status_code=500)
+    return JSONResponse({"chat": chat}, status_code=201)
+
+
+async def get_chat_detail(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    chat_id = request.path_params.get("chat_id", "").strip()
+    if not chat_id:
+        return JSONResponse({"error": "Chat ID is required."}, status_code=400)
+    try:
+        detail = await run_in_threadpool(get_chat_with_messages, chat_id, user["id"], db_client)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to load chat: {exc}"}, status_code=500)
+    if detail is None:
+        return JSONResponse({"error": "Chat not found."}, status_code=404)
+    return JSONResponse(detail, status_code=200)
+
+
+async def remove_chat(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    chat_id = request.path_params.get("chat_id", "").strip()
+    if not chat_id:
+        return JSONResponse({"error": "Chat ID is required."}, status_code=400)
+    try:
+        deleted = await run_in_threadpool(delete_chat, chat_id, user["id"], db_client)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to delete chat: {exc}"}, status_code=500)
+    if not deleted:
+        return JSONResponse({"error": "Chat not found."}, status_code=404)
+    return JSONResponse({"deleted": True, "chat_id": chat_id}, status_code=200)
+
+
 async def ask_question(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+
     try:
         payload = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
 
-    question = (payload.get("question") or "").strip() if isinstance(payload, dict) else ""
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
+
+    question = (payload.get("question") or "").strip()
     if not question:
         return JSONResponse({"error": "Question must not be empty."}, status_code=400)
 
-    raw_top_k = payload.get("top_k", 5) if isinstance(payload, dict) else 5
+    raw_top_k = payload.get("top_k", 5)
     try:
         top_k = int(raw_top_k)
     except (TypeError, ValueError):
         return JSONResponse({"error": "top_k must be an integer."}, status_code=400)
     top_k = max(1, min(top_k, 20))
 
+    chat_id = (payload.get("chat_id") or "").strip() or None
+    chat_title = None
+
     try:
-        result = await run_in_threadpool(answer_question, question, match_count=top_k)
+        if chat_id is None:
+            short_title = question[:48] + ("..." if len(question) > 48 else "")
+            created = await run_in_threadpool(create_chat, user["id"], short_title, db_client)
+            chat_id = created["id"]
+            chat_title = created["title"]
+        else:
+            existing = await run_in_threadpool(get_chat_with_messages, chat_id, user["id"], db_client)
+            if existing is None:
+                return JSONResponse({"error": "Chat not found."}, status_code=404)
+            chat_title = existing["chat"]["title"]
+
+        result = await run_in_threadpool(
+            answer_question,
+            question,
+            match_count=top_k,
+            db_client=db_client,
+        )
+
+        await run_in_threadpool(
+            append_chat_exchange,
+            chat_id,
+            user["id"],
+            question,
+            result["answer"],
+            result.get("sources", []),
+            db_client,
+        )
     except Exception as exc:
         return JSONResponse({"error": f"Failed to generate answer: {exc}"}, status_code=500)
 
-    return JSONResponse(result, status_code=200)
+    return JSONResponse(
+        {
+            "chat_id": chat_id,
+            "title": chat_title,
+            **result,
+        },
+        status_code=200,
+    )
 
 
 async def root_status(_request):
@@ -108,9 +266,14 @@ async def root_status(_request):
 
 routes = [
     Route("/api/health", health, methods=["GET"]),
+    Route("/api/auth/config", auth_config, methods=["GET"]),
     Route("/api/documents", get_documents, methods=["GET"]),
     Route("/api/documents/{document_name:path}", remove_document, methods=["DELETE"]),
     Route("/api/upload", upload_pdf, methods=["POST"]),
+    Route("/api/chats", get_chats, methods=["GET"]),
+    Route("/api/chats", new_chat, methods=["POST"]),
+    Route("/api/chats/{chat_id}", get_chat_detail, methods=["GET"]),
+    Route("/api/chats/{chat_id}", remove_chat, methods=["DELETE"]),
     Route("/api/ask", ask_question, methods=["POST"]),
 ]
 

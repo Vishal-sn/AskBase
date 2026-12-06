@@ -6,7 +6,7 @@ from src.embedding import generate_embeddings
 from src.supabase_client import store_chunks
 
 
-def _ingest_pages(pages, document_name):
+def _ingest_pages(pages, document_name, user_id=None, db_client=None):
     all_chunks = []
 
     print("Splitting document into chunks...")
@@ -40,7 +40,9 @@ def _ingest_pages(pages, document_name):
     store_chunks(
         all_chunks,
         embeddings,
-        document_name
+        document_name,
+        user_id=user_id,
+        client=db_client,
     )
 
     print("Document successfully stored in Supabase!")
@@ -51,19 +53,19 @@ def _ingest_pages(pages, document_name):
     }
 
 
-def ingest_document(pdf_path):
+def ingest_document(pdf_path, user_id=None, db_client=None):
     document_name = Path(pdf_path).name
     print("\nReading PDF...")
     pages = load_pdf(pdf_path)
-    return _ingest_pages(pages, document_name)
+    return _ingest_pages(pages, document_name, user_id=user_id, db_client=db_client)
 
 
-def ingest_pdf_bytes(document_name, data):
+def ingest_pdf_bytes(document_name, data, user_id=None, db_client=None):
     """Ingest PDF bytes directly in memory without writing to local disk."""
     safe_name = Path(document_name).name
     print(f"\nReading PDF {safe_name} from memory...")
     pages = load_pdf_bytes(data)
-    return _ingest_pages(pages, safe_name)
+    return _ingest_pages(pages, safe_name, user_id=user_id, db_client=db_client)
 
 
 if __name__ == "__main__":

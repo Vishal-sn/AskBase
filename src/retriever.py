@@ -2,7 +2,7 @@ from src.embedding import generate_embeddings
 from src.supabase_client import search_chunks
 
 
-def retrieve_chunks(query, match_count=5, min_similarity=None):
+def retrieve_chunks(query, match_count=5, min_similarity=None, db_client=None):
     """Embed a query and retrieve the top matching document chunks from Supabase."""
     cleaned_query = (query or "").strip()
     if not cleaned_query:
@@ -13,7 +13,7 @@ def retrieve_chunks(query, match_count=5, min_similarity=None):
         show_progress_bar=False,
         task_type="RETRIEVAL_QUERY",
     )[0]
-    chunks = search_chunks(query_embedding, match_count=match_count) or []
+    chunks = search_chunks(query_embedding, match_count=match_count, client=db_client) or []
 
     if min_similarity is not None:
         chunks = [
