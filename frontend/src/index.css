@@ -22,7 +22,6 @@
   --scrollbar-thumb: rgba(255, 255, 255, 0.14);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.24);
   --gemini-grad: linear-gradient(135deg, #4285f4 0%, #9b72cb 50%, #d96570 100%);
-  --ambient-max: 0.65;
   --success: #6dd58c;
   --error: #f28b82;
   --font: "Google Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -52,13 +51,19 @@
   --banner-error-text: #b3261e;
   --scrollbar-thumb: rgba(31, 31, 31, 0.18);
   --scrollbar-thumb-hover: rgba(31, 31, 31, 0.32);
-  --ambient-max: 0.38;
   --success: #146c2e;
   --error: #b3261e;
 }
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+textarea {
+  touch-action: manipulation;
 }
 
 html,
@@ -94,9 +99,14 @@ body,
 .app-shell {
   display: flex;
   height: 100vh;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
   background: var(--bg);
+}
+
+.sidebar-backdrop {
+  display: none;
 }
 
 /* Sidebar */
@@ -579,6 +589,7 @@ body,
 
 .auth-screen {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg);
   display: grid;
   place-items: center;
@@ -682,6 +693,7 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   min-width: 0;
   background: var(--bg);
 }
@@ -906,6 +918,8 @@ input[type="range"] {
   font-size: 0.97rem;
   line-height: 1.68;
   color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown-body > *:first-child {
@@ -1065,6 +1079,7 @@ input[type="range"] {
   color: var(--text-soft);
   line-height: 1.5;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .thinking-text {
@@ -1082,7 +1097,7 @@ input[type="range"] {
 
 /* Gemini Bottom Composer */
 .composer-area {
-  padding: 8px 24px 16px;
+  padding: 8px 24px max(16px, env(safe-area-inset-bottom));
   flex-shrink: 0;
 }
 
@@ -1123,71 +1138,7 @@ input[type="range"] {
   display: inline-flex;
 }
 
-.composer-shell {
-  position: relative;
-  border-radius: 28px;
-  --mx: 50%;
-  --my: 50%;
-  --ambient: 0;
-}
-
-.composer-shell::before {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border-radius: 32px;
-  background:
-    radial-gradient(
-      240px circle at var(--mx) var(--my),
-      rgba(255, 154, 82, 0.85),
-      rgba(86, 114, 212, 0.65) 45%,
-      rgba(156, 75, 133, 0.55) 75%,
-      transparent 100%
-    ),
-    linear-gradient(90deg, #ff9a52, #5672d4, #9c4b85, #ff9a52);
-  background-size: 100% 100%, 240% 100%;
-  animation: ambientFlow 7s linear infinite;
-  filter: blur(20px);
-  opacity: calc(var(--ambient) * var(--ambient-max));
-  transition: opacity 0.28s ease;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.composer-shell::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 28px;
-  padding: 1.5px;
-  background: radial-gradient(
-    220px circle at var(--mx) var(--my),
-    rgba(255, 154, 82, 0.95),
-    rgba(86, 114, 212, 0.75) 50%,
-    rgba(156, 75, 133, 0.65) 85%,
-    transparent 100%
-  );
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-  opacity: calc(var(--ambient) * 0.95);
-  transition: opacity 0.25s ease;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.composer-shell:focus-within::before {
-  opacity: max(calc(var(--ambient) * var(--ambient-max)), calc(0.32 * var(--ambient-max)));
-}
-
-.composer-shell:focus-within::after {
-  opacity: max(calc(var(--ambient) * 0.95), 0.45);
-}
-
 .composer-pill {
-  position: relative;
-  z-index: 1;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 28px;
@@ -1196,15 +1147,6 @@ input[type="range"] {
   align-items: flex-end;
   gap: 8px;
   transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-@keyframes ambientFlow {
-  0% {
-    background-position: 0% 0%, 0% 50%;
-  }
-  100% {
-    background-position: 0% 0%, 240% 50%;
-  }
 }
 
 .composer-pill:focus-within {
@@ -1314,18 +1256,104 @@ input[type="range"] {
 }
 
 @media (max-width: 860px) {
-  .suggestions-grid {
-    grid-template-columns: 1fr;
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(2px);
   }
   .sidebar {
     position: fixed;
     z-index: 30;
+    width: min(84vw, 310px);
     height: 100vh;
+    height: 100dvh;
     left: 0;
     top: 0;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
     box-shadow: 12px 0 36px rgba(0, 0, 0, 0.55);
+  }
+  .topbar {
+    height: 52px;
+    padding: 0 12px;
   }
   .kb-pill {
     display: none;
+  }
+  .chat-scroll {
+    padding: 14px 12px 10px;
+    gap: 18px;
+  }
+  .welcome-wrap {
+    gap: 18px;
+    padding: 8px 4px;
+  }
+  .welcome-hero h2 {
+    font-size: 1.85rem;
+  }
+  .welcome-hero p {
+    font-size: 1.02rem;
+  }
+  .suggestions-grid {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+  .suggestion-card {
+    flex-direction: row;
+    align-items: center;
+    min-height: 0;
+    padding: 12px 14px;
+    font-size: 0.85rem;
+  }
+  .suggestion-icon {
+    align-self: center;
+    flex-shrink: 0;
+  }
+  .user-bubble {
+    max-width: 88%;
+    padding: 10px 14px;
+    font-size: 0.94rem;
+  }
+  .assistant-block {
+    gap: 10px;
+  }
+  .gemini-avatar {
+    width: 24px;
+    height: 24px;
+  }
+  .markdown-body {
+    font-size: 0.94rem;
+    line-height: 1.6;
+  }
+  .composer-area {
+    padding: 6px 12px max(24px, calc(env(safe-area-inset-bottom) + 16px));
+  }
+  .composer-pill {
+    padding: 6px 8px 6px 10px;
+    border-radius: 24px;
+  }
+  .composer-input,
+  .chat-rename-input {
+    font-size: 16px;
+  }
+  .send-circle {
+    width: 40px;
+    height: 40px;
+  }
+  .composer-disclaimer {
+    font-size: 0.68rem;
+    padding-right: 42px;
+  }
+  .version-badge {
+    right: 12px;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    font-size: 0.68rem;
+    padding: 2px 7px;
+  }
+  .auth-card {
+    padding: 28px 20px;
+    border-radius: 20px;
   }
 }

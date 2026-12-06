@@ -81,18 +81,20 @@ function GoogleIcon() {
   );
 }
 
+const isMobileViewport = () =>
+  typeof window !== "undefined" && window.innerWidth <= 860;
+
 export default function App() {
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const chatEndRef = useRef(null);
-  const composerShellRef = useRef(null);
 
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobileViewport());
   const [queuedFiles, setQueuedFiles] = useState([]);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -325,6 +327,7 @@ export default function App() {
       setActiveChatId(chatId);
       setMessages(data.messages || []);
       setExpandedSource({});
+      if (isMobileViewport()) setSidebarOpen(false);
     } catch (err) {
       setUploadBanner({ type: "error", text: err.message });
     } finally {
@@ -385,6 +388,7 @@ export default function App() {
     setActiveChatId(null);
     setMessages([]);
     setExpandedSource({});
+    if (isMobileViewport()) setSidebarOpen(false);
   }
 
   function handleSelectFiles(fileList) {
@@ -564,6 +568,7 @@ export default function App() {
     setMessages((prev) => [...prev, { role: "user", content: cleaned }]);
     setQuestion("");
     setAsking(true);
+    if (isMobileViewport()) setSidebarOpen(false);
 
     try {
       const res = await fetch(apiUrl("/api/ask"), {
@@ -622,27 +627,6 @@ export default function App() {
     } catch {
       // Clipboard may be unavailable in non-HTTPS contexts
     }
-  }
-
-  function handleMainMouseMove(e) {
-    const shell = composerShellRef.current;
-    if (!shell) return;
-    const rect = shell.getBoundingClientRect();
-    const dx = Math.max(rect.left - e.clientX, 0, e.clientX - rect.right);
-    const dy = Math.max(rect.top - e.clientY, 0, e.clientY - rect.bottom);
-    const dist = Math.hypot(dx, dy);
-    const strength = Math.max(0, 1 - dist / 190);
-    const mx = Math.max(-15, Math.min(115, ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100));
-    const my = Math.max(-40, Math.min(140, ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 100));
-    shell.style.setProperty("--mx", `${mx.toFixed(1)}%`);
-    shell.style.setProperty("--my", `${my.toFixed(1)}%`);
-    shell.style.setProperty("--ambient", strength.toFixed(3));
-  }
-
-  function handleMainMouseLeave() {
-    const shell = composerShellRef.current;
-    if (!shell) return;
-    shell.style.setProperty("--ambient", "0");
   }
 
   const toggleTheme = () => setTheme((prev) => (prev === "dark" ? "light" : "dark"));
@@ -713,6 +697,13 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {sidebarOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <aside className={`sidebar ${sidebarOpen ? "" : "collapsed"}`}>
         <div className="sidebar-top">
           <div className="brand-wordmark">
@@ -1107,11 +1098,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main
-        className="main"
-        onMouseMove={handleMainMouseMove}
-        onMouseLeave={handleMainMouseLeave}
-      >
+      <main className="main">
         <header className="topbar">
           <div className="topbar-left">
             {!sidebarOpen && (
@@ -1299,45 +1286,43 @@ export default function App() {
               </div>
             )}
 
-            <div ref={composerShellRef} className="composer-shell">
-              <form
-                className="composer-pill"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  submitQuestion(question);
-                }}
+            <form
+              className="composer-pill"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitQuestion(question);
+              }}
+            >
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach document (PDF, DOCX, TXT, MD)"
+                aria-label="Attach document"
               >
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Attach document (PDF, DOCX, TXT, MD)"
-                  aria-label="Attach document"
-                >
-                  <Plus size={19} />
-                </button>
+                <Plus size={19} />
+              </button>
 
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  className="composer-input"
-                  placeholder="Ask AskBase about your uploaded documents..."
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  disabled={asking}
-                />
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                className="composer-input"
+                placeholder="Ask AskBase about your uploaded documents..."
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={handleKeyDown}
+                disabled={asking}
+              />
 
-                <button
-                  type="submit"
-                  className="send-circle"
-                  disabled={!question.trim() || asking}
-                  aria-label="Send question"
-                >
-                  <ArrowUp size={18} />
-                </button>
-              </form>
-            </div>
+              <button
+                type="submit"
+                className="send-circle"
+                disabled={!question.trim() || asking}
+                aria-label="Send question"
+              >
+                <ArrowUp size={18} />
+              </button>
+            </form>
 
             <div className="composer-disclaimer">
               AskBase answers from your private documents using Gemini. Double-check cited pages.
