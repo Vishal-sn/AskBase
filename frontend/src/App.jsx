@@ -85,6 +85,7 @@ export default function App() {
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const chatEndRef = useRef(null);
+  const composerShellRef = useRef(null);
 
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -579,6 +580,27 @@ export default function App() {
     }
   }
 
+  function handleMainMouseMove(e) {
+    const shell = composerShellRef.current;
+    if (!shell) return;
+    const rect = shell.getBoundingClientRect();
+    const dx = Math.max(rect.left - e.clientX, 0, e.clientX - rect.right);
+    const dy = Math.max(rect.top - e.clientY, 0, e.clientY - rect.bottom);
+    const dist = Math.hypot(dx, dy);
+    const strength = Math.max(0, 1 - dist / 190);
+    const mx = Math.max(-15, Math.min(115, ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100));
+    const my = Math.max(-40, Math.min(140, ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 100));
+    shell.style.setProperty("--mx", `${mx.toFixed(1)}%`);
+    shell.style.setProperty("--my", `${my.toFixed(1)}%`);
+    shell.style.setProperty("--ambient", strength.toFixed(3));
+  }
+
+  function handleMainMouseLeave() {
+    const shell = composerShellRef.current;
+    if (!shell) return;
+    shell.style.setProperty("--ambient", "0");
+  }
+
   const toggleTheme = () => setTheme((prev) => (prev === "dark" ? "light" : "dark"));
 
   const themeToggleBtn = (
@@ -987,7 +1009,11 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main
+        className="main"
+        onMouseMove={handleMainMouseMove}
+        onMouseLeave={handleMainMouseLeave}
+      >
         <header className="topbar">
           <div className="topbar-left">
             {!sidebarOpen && (
@@ -1175,43 +1201,45 @@ export default function App() {
               </div>
             )}
 
-            <form
-              className="composer-pill"
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitQuestion(question);
-              }}
-            >
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => fileInputRef.current?.click()}
-                title="Attach document (PDF, DOCX, TXT, MD)"
-                aria-label="Attach document"
+            <div ref={composerShellRef} className="composer-shell">
+              <form
+                className="composer-pill"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitQuestion(question);
+                }}
               >
-                <Plus size={19} />
-              </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Attach document (PDF, DOCX, TXT, MD)"
+                  aria-label="Attach document"
+                >
+                  <Plus size={19} />
+                </button>
 
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                className="composer-input"
-                placeholder="Ask AskBase about your uploaded documents..."
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={asking}
-              />
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  className="composer-input"
+                  placeholder="Ask AskBase about your uploaded documents..."
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={asking}
+                />
 
-              <button
-                type="submit"
-                className="send-circle"
-                disabled={!question.trim() || asking}
-                aria-label="Send question"
-              >
-                <ArrowUp size={18} />
-              </button>
-            </form>
+                <button
+                  type="submit"
+                  className="send-circle"
+                  disabled={!question.trim() || asking}
+                  aria-label="Send question"
+                >
+                  <ArrowUp size={18} />
+                </button>
+              </form>
+            </div>
 
             <div className="composer-disclaimer">
               AskBase answers from your private documents using Gemini. Double-check cited pages.
