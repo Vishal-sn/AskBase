@@ -550,62 +550,44 @@ export default function App() {
                           {copiedIndex === idx ? "Copied" : "Copy"}
                         </button>
 
-                        {msg.sources?.map((src, sIdx) => {
-                          const isActive = selectedSourceIdx === sIdx;
-                          return (
-                            <button
-                              key={sIdx}
-                              type="button"
-                              className={`source-pill ${isActive ? "active" : ""}`}
-                              onClick={() =>
-                                setExpandedSource((prev) => ({
-                                  ...prev,
-                                  [idx]: isActive ? undefined : sIdx,
-                                }))
-                              }
-                            >
-                              <FileText size={11} />
-                              <span>
-                                [{sIdx + 1}] {src.document_name || "unknown"} • p.{" "}
-                                {src.page_number ?? "?"}
-                              </span>
-                            </button>
-                          );
-                        })}
+                        {msg.sources?.length > 0 && (
+                          <button
+                            type="button"
+                            className="action-chip"
+                            onClick={() =>
+                              setExpandedSource((prev) => ({
+                                ...prev,
+                                [idx]: prev[idx] ? false : true,
+                              }))
+                            }
+                          >
+                            <FileText size={13} />
+                            {selectedSourceIdx ? `Hide sources (${msg.sources.length})` : `Sources (${msg.sources.length})`}
+                          </button>
+                        )}
                       </div>
 
-                      {msg.sources?.length > 0 && (
-                        <details
-                          className="sources-details"
-                          open={selectedSourceIdx !== undefined}
-                        >
-                          <summary>Show retrieved excerpts ({msg.sources.length})</summary>
-                          <div className="sources-list">
-                            {msg.sources.map((src, sIdx) => (
-                              <div
-                                key={sIdx}
-                                className={`source-card ${
-                                  selectedSourceIdx === sIdx ? "highlighted" : ""
-                                }`}
-                              >
-                                <div className="source-head">
-                                  <span>
-                                    [{sIdx + 1}] {src.document_name || "unknown"} — Page{" "}
-                                    {src.page_number ?? "?"}
+                      {msg.sources?.length > 0 && selectedSourceIdx && (
+                        <div className="sources-list">
+                          {msg.sources.map((src, sIdx) => (
+                            <div key={sIdx} className="source-card">
+                              <div className="source-head">
+                                <span>
+                                  [{sIdx + 1}] {src.document_name || "unknown"} — Page{" "}
+                                  {src.page_number ?? "?"}
+                                </span>
+                                {typeof src.similarity === "number" && (
+                                  <span className="sim-tag">
+                                    {(src.similarity * 100).toFixed(1)}% match
                                   </span>
-                                  {typeof src.similarity === "number" && (
-                                    <span className="sim-tag">
-                                      {(src.similarity * 100).toFixed(1)}% match
-                                    </span>
-                                  )}
-                                </div>
-                                {src.content && (
-                                  <div className="source-snippet">{src.content}</div>
                                 )}
                               </div>
-                            ))}
-                          </div>
-                        </details>
+                              {src.content && (
+                                <div className="source-snippet">{src.content}</div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -620,7 +602,7 @@ export default function App() {
                 <div className="gemini-avatar">
                   <AskBaseLogo size={26} className="sparkle-spin" />
                 </div>
-                <div className="thinking-text">Searching Supabase & generating answer...</div>
+                <div className="thinking-text">Searching documents & generating answer...</div>
               </div>
             </div>
           )}
