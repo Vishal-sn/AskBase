@@ -38,28 +38,15 @@ const STARTER_CARDS = [
   },
 ];
 
-function GeminiSparkle({ size = 22, className = "" }) {
+function AskBaseLogo({ size = 24, className = "" }) {
   return (
-    <svg
+    <img
+      src="/logo.png"
+      alt="AskBase"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      className={className}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="askbase-sparkle" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#4285f4" />
-          <stop offset="50%" stopColor="#9b72cb" />
-          <stop offset="100%" stopColor="#d96570" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M12 2C12.7 7.1 16.9 11.3 22 12C16.9 12.7 12.7 16.9 12 22C11.3 16.9 7.1 12.7 2 12C7.1 11.3 11.3 7.1 12 2Z"
-        fill="url(#askbase-sparkle)"
-      />
-    </svg>
+      className={`brand-logo ${className}`.trim()}
+    />
   );
 }
 
@@ -477,7 +464,7 @@ export default function App() {
               </button>
             )}
             <div className="brand-wordmark">
-              <GeminiSparkle size={20} />
+              <AskBaseLogo size={28} />
               <span>AskBase</span>
             </div>
           </div>
@@ -546,7 +533,7 @@ export default function App() {
                 <div key={idx} className="msg-row">
                   <div className="assistant-block">
                     <div className="gemini-avatar">
-                      <GeminiSparkle size={22} />
+                      <AskBaseLogo size={26} />
                     </div>
                     <div className="assistant-content">
                       <div className="markdown-body">
@@ -631,7 +618,7 @@ export default function App() {
             <div className="msg-row">
               <div className="assistant-block">
                 <div className="gemini-avatar">
-                  <GeminiSparkle size={22} className="sparkle-spin" />
+                  <AskBaseLogo size={26} className="sparkle-spin" />
                 </div>
                 <div className="thinking-text">Searching Supabase & generating answer...</div>
               </div>
