@@ -1187,6 +1187,11 @@ input[type="range"] {
   animation: spin 1s linear infinite;
 }
 
+.fan-spin {
+  animation: spin 0.85s linear infinite;
+  transform-origin: center center;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

@@ -597,7 +597,7 @@ export default function App() {
     return (
       <div className="auth-screen">
         <div className="auth-card">
-          <AskBaseLogo size={54} className="sparkle-spin" />
+          <AskBaseLogo size={54} className="fan-spin" />
           <h1>AskBase</h1>
           <p>Loading your workspace...</p>
         </div>
@@ -648,6 +648,10 @@ export default function App() {
     <div className="app-shell">
       <aside className={`sidebar ${sidebarOpen ? "" : "collapsed"}`}>
         <div className="sidebar-top">
+          <div className="brand-wordmark">
+            <AskBaseLogo size={26} />
+            <span>AskBase</span>
+          </div>
           <button
             type="button"
             className="icon-btn"
@@ -987,20 +991,22 @@ export default function App() {
         <header className="topbar">
           <div className="topbar-left">
             {!sidebarOpen && (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setSidebarOpen(true)}
-                title="Open sidebar"
-                aria-label="Open sidebar"
-              >
-                <Menu size={19} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setSidebarOpen(true)}
+                  title="Open sidebar"
+                  aria-label="Open sidebar"
+                >
+                  <Menu size={19} />
+                </button>
+                <div className="brand-wordmark">
+                  <AskBaseLogo size={26} />
+                  <span>AskBase</span>
+                </div>
+              </>
             )}
-            <div className="brand-wordmark">
-              <AskBaseLogo size={28} />
-              <span>AskBase</span>
-            </div>
           </div>
 
           <div className="topbar-right">
@@ -1016,7 +1022,7 @@ export default function App() {
           {loadingChat ? (
             <div className="welcome-wrap">
               <div className="thinking-text">
-                <AskBaseLogo size={24} className="sparkle-spin" />
+                <AskBaseLogo size={24} className="fan-spin" />
                 Loading chat history...
               </div>
             </div>
@@ -1130,7 +1136,7 @@ export default function App() {
             <div className="msg-row">
               <div className="assistant-block">
                 <div className="gemini-avatar">
-                  <AskBaseLogo size={26} className="sparkle-spin" />
+                  <AskBaseLogo size={26} className="fan-spin" />
                 </div>
                 <div className="thinking-text">Searching documents & generating answer...</div>
               </div>
