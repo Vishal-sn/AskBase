@@ -425,6 +425,7 @@ body,
 }
 
 .profile-chip {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -446,6 +447,7 @@ body,
 }
 
 .profile-meta {
+  flex: 1;
   min-width: 0;
 }
 
@@ -456,6 +458,14 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.profile-name-row,
+.profile-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
 .profile-email {

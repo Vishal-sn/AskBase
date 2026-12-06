@@ -112,6 +112,11 @@ export default function App() {
   const [editingTitle, setEditingTitle] = useState("");
   const [savingTitle, setSavingTitle] = useState(false);
 
+  const [customName, setCustomName] = useState("");
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [savingName, setSavingName] = useState(false);
+
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [messages, setMessages] = useState([]);
@@ -215,9 +220,20 @@ export default function App() {
 
   useEffect(() => {
     if (session?.access_token) {
+      const uid = session.user?.id;
+      const metaName = session.user?.user_metadata?.display_name || "";
+      let stored = "";
+      try {
+        stored = uid ? localStorage.getItem(`askbase-display-name:${uid}`) || "" : "";
+      } catch {
+        stored = "";
+      }
+      setCustomName(metaName || stored);
       fetchDocuments();
       fetchChats();
     } else {
+      setCustomName("");
+      setEditingName(false);
       setDocuments([]);
       setChats([]);
       setActiveChatId(null);
@@ -226,7 +242,7 @@ export default function App() {
       setUploadBanner(null);
       setExpandedSource({});
     }
-  }, [session?.access_token, fetchDocuments, fetchChats]);
+  }, [session?.access_token, session?.user?.id, session?.user?.user_metadata?.display_name, fetchDocuments, fetchChats]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -266,6 +282,34 @@ export default function App() {
       await supabase.auth.signOut();
     } catch (err) {
       setAuthError(err.message);
+    }
+  }
+
+  function startEditName() {
+    setNameDraft(displayName);
+    setEditingName(true);
+  }
+
+  async function saveDisplayName() {
+    const trimmed = nameDraft.trim().slice(0, 50);
+    if (!trimmed || savingName) return;
+    setSavingName(true);
+    try {
+      if (user?.id) {
+        try {
+          localStorage.setItem(`askbase-display-name:${user.id}`, trimmed);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      setCustomName(trimmed);
+      setEditingName(false);
+      const supabase = await getSupabaseClient();
+      await supabase.auth.updateUser({ data: { display_name: trimmed } });
+    } catch (err) {
+      setUploadBanner({ type: "error", text: err.message });
+    } finally {
+      setSavingName(false);
     }
   }
 
@@ -661,7 +705,8 @@ export default function App() {
 
   const user = session.user;
   const meta = user?.user_metadata || {};
-  const displayName = meta.full_name || meta.name || user?.email || "User";
+  const displayName =
+    customName || meta.display_name || meta.full_name || meta.name || user?.email || "User";
   const firstName = displayName.split(" ")[0];
   const avatarUrl = meta.avatar_url || meta.picture;
   const totalChunks = documents.reduce((sum, doc) => sum + (doc.chunks || 0), 0);
@@ -986,9 +1031,62 @@ export default function App() {
               <div className="profile-avatar">{firstName[0]?.toUpperCase() || "U"}</div>
             )}
             <div className="profile-meta">
-              <div className="profile-name" title={displayName}>
-                {displayName}
-              </div>
+              {editingName ? (
+                <div className="profile-edit-row">
+                  <input
+                    type="text"
+                    className="chat-rename-input"
+                    value={nameDraft}
+                    autoFocus
+                    maxLength={50}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") saveDisplayName();
+                      if (e.key === "Escape") setEditingName(false);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    disabled={savingName || !nameDraft.trim()}
+                    onClick={saveDisplayName}
+                    title="Save name"
+                  >
+                    <Check size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    onClick={() => setEditingName(false)}
+                    title="Cancel"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ) : (
+                <div className="profile-name-row">
+                  <div
+                    className="profile-name"
+                    title={`${displayName} (click to edit)`}
+                    onClick={startEditName}
+                    style={{ cursor: "pointer" }}
+                  >
+                    {displayName}
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    onClick={startEditName}
+                    title="Edit your name"
+                    aria-label="Edit your name"
+                  >
+                    <Pencil size={11} />
+                  </button>
+                </div>
+              )}
               {user?.email && (
                 <div className="profile-email" title={user.email}>
                   {user.email}
