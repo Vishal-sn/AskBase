@@ -97,3 +97,11 @@ create policy "Users manage own chat messages"
   on public.chat_messages for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- 4. Grant table, sequence, and RPC privileges to authenticated users
+grant usage on schema public to authenticated;
+grant select, insert, delete on public.document_chunks to authenticated;
+grant select, insert, update, delete on public.chats to authenticated;
+grant select, insert, update, delete on public.chat_messages to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function public.match_document_chunks(vector(384), int) to authenticated;
