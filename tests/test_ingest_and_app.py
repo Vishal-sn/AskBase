@@ -1,7 +1,9 @@
+import io
 import os
 import sys
 import types
 import unittest
+import zipfile
 from unittest.mock import MagicMock, patch
 import httpx
 
@@ -19,7 +21,7 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "sb_publishable_test_key")
 
 from api.index import app as vercel_app  # noqa: E402
-from src import api, ingest, supabase_client  # noqa: E402
+from src import api, document_loader, ingest, supabase_client  # noqa: E402
 
 
 FAKE_USER = {"id": "user-123", "email": "alice@example.com", "name": "Alice"}
@@ -42,23 +44,27 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
     def test_ingest_document_and_bytes_return_summary(self):
         pages = [{"page_number": 1, "text": "Hello world from page one."}]
         with patch.object(ingest, "load_pdf", return_value=pages), patch.object(
-            ingest, "load_pdf_bytes", return_value=pages
+            ingest, "load_document_bytes", return_value=pages
         ), patch.object(
             ingest, "chunk_text", return_value=["Hello world from page one."]
         ), patch.object(
             ingest, "generate_embeddings", return_value=[[0.1, 0.2]]
         ), patch.object(
+            ingest, "delete_document"
+        ) as mock_delete, patch.object(
             ingest, "store_chunks"
         ) as mock_store:
             summary_path = ingest.ingest_document(r"C:\docs\manual.pdf")
-            summary_bytes = ingest.ingest_pdf_bytes(
+            summary_bytes = ingest.ingest_file_bytes(
                 "../evil/manual.pdf",
                 b"%PDF-1.4",
                 user_id="user-123",
                 db_client=FAKE_DB,
+                replace=True,
             )
 
         self.assertEqual(mock_store.call_count, 2)
+        mock_delete.assert_called_once_with("manual.pdf", user_id="user-123", client=FAKE_DB)
         self.assertEqual(summary_path, {"document_name": "manual.pdf", "pages": 1, "chunks": 1})
         self.assertEqual(summary_bytes, {"document_name": "manual.pdf", "pages": 1, "chunks": 1})
 
@@ -74,12 +80,37 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         mock_store.assert_not_called()
         self.assertEqual(summary, {"document_name": "empty.pdf", "pages": 1, "chunks": 0})
 
-    def test_validate_uploaded_pdf_sanitizes_and_validates(self):
-        self.assertEqual(api.validate_uploaded_pdf("../evil/report.pdf", b"%PDF-1.4"), "report.pdf")
+    def test_validate_uploaded_file_supports_pdf_docx_txt_md(self):
+        self.assertEqual(api.validate_uploaded_file("../evil/report.pdf", b"%PDF-1.4"), "report.pdf")
+        self.assertEqual(api.validate_uploaded_file("notes.txt", b"hello"), "notes.txt")
+        self.assertEqual(api.validate_uploaded_file("readme.md", b"# title"), "readme.md")
+        self.assertEqual(api.validate_uploaded_file("spec.docx", b"PK"), "spec.docx")
         with self.assertRaises(ValueError):
-            api.validate_uploaded_pdf("notes.txt", b"hello")
+            api.validate_uploaded_file("image.png", b"png")
         with self.assertRaises(ValueError):
-            api.validate_uploaded_pdf("empty.pdf", b"")
+            api.validate_uploaded_file("empty.pdf", b"")
+
+    def test_load_document_bytes_extracts_txt_md_and_docx(self):
+        txt_pages = document_loader.load_document_bytes("notes.txt", b"Hello AskBase")
+        md_pages = document_loader.load_document_bytes("doc.md", b"# Heading\nBody")
+        self.assertEqual(txt_pages, [{"page_number": 1, "text": "Hello AskBase"}])
+        self.assertEqual(md_pages, [{"page_number": 1, "text": "# Heading\nBody"}])
+
+        buf = io.BytesIO()
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>First paragraph</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>Second paragraph</w:t></w:r></w:p></w:body></w:document>"
+        )
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("word/document.xml", xml)
+
+        docx_pages = document_loader.load_document_bytes("spec.docx", buf.getvalue())
+        self.assertEqual(
+            docx_pages,
+            [{"page_number": 1, "text": "First paragraph\n\nSecond paragraph"}],
+        )
 
     async def test_health_and_auth_config_and_unauth_rejected(self):
         transport = httpx.ASGITransport(app=api.app)
@@ -101,25 +132,61 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(unauth_ask.status_code, 401)
         self.assertEqual(root_resp.status_code, 200)
 
-    async def test_upload_endpoint_ingests_bytes_for_authenticated_user(self):
+    async def test_upload_endpoint_ingests_bytes_and_handles_duplicates(self):
         with patch.object(api, "get_user_from_token", return_value=FAKE_USER), patch.object(
             api, "get_scoped_client", return_value=FAKE_DB
         ), patch.object(
+            api, "document_exists", return_value=False
+        ), patch.object(
             api,
-            "ingest_pdf_bytes",
-            return_value={"document_name": "guide.pdf", "pages": 2, "chunks": 4},
+            "ingest_file_bytes",
+            return_value={"document_name": "guide.docx", "pages": 1, "chunks": 4},
         ) as mock_ingest:
             transport = httpx.ASGITransport(app=api.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
                 resp = await client.post(
                     "/api/upload",
                     headers={"Authorization": "Bearer valid-token"},
-                    files={"file": ("../path/guide.pdf", b"%PDF-1.4 test", "application/pdf")},
+                    files={"file": ("../path/guide.docx", b"PK test", "application/octet-stream")},
                 )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"document_name": "guide.pdf", "pages": 2, "chunks": 4})
-        mock_ingest.assert_called_once_with("guide.pdf", b"%PDF-1.4 test", "user-123", FAKE_DB)
+        self.assertEqual(resp.json(), {"document_name": "guide.docx", "pages": 1, "chunks": 4})
+        mock_ingest.assert_called_once_with("guide.docx", b"PK test", "user-123", FAKE_DB, False)
+
+        with patch.object(api, "get_user_from_token", return_value=FAKE_USER), patch.object(
+            api, "get_scoped_client", return_value=FAKE_DB
+        ), patch.object(
+            api, "document_exists", return_value=True
+        ), patch.object(
+            api,
+            "ingest_file_bytes",
+            return_value={"document_name": "guide.pdf", "pages": 2, "chunks": 4},
+        ) as mock_replace:
+            transport = httpx.ASGITransport(app=api.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                conflict = await client.post(
+                    "/api/upload",
+                    headers={"Authorization": "Bearer valid-token"},
+                    files={"file": ("guide.pdf", b"%PDF-1.4 test", "application/pdf")},
+                )
+                skipped = await client.post(
+                    "/api/upload?on_duplicate=skip",
+                    headers={"Authorization": "Bearer valid-token"},
+                    files={"file": ("guide.pdf", b"%PDF-1.4 test", "application/pdf")},
+                )
+                replaced = await client.post(
+                    "/api/upload?on_duplicate=replace",
+                    headers={"Authorization": "Bearer valid-token"},
+                    files={"file": ("guide.pdf", b"%PDF-1.4 test", "application/pdf")},
+                )
+
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()["code"], "DUPLICATE_DOCUMENT")
+        self.assertEqual(skipped.status_code, 200)
+        self.assertTrue(skipped.json()["skipped"])
+        self.assertEqual(replaced.status_code, 200)
+        mock_replace.assert_called_once_with("guide.pdf", b"%PDF-1.4 test", "user-123", FAKE_DB, True)
 
     async def test_ask_creates_chat_and_persists_exchange(self):
         mock_result = {
@@ -178,6 +245,8 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         ), patch.object(
             api, "get_chat_with_messages", return_value=detail
         ), patch.object(
+            api, "rename_chat", return_value={"id": "chat-1", "title": "Renamed chat"}
+        ) as mock_rename, patch.object(
             api, "delete_chat", return_value=True
         ) as mock_del_chat:
             transport = httpx.ASGITransport(app=api.app)
@@ -187,6 +256,11 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
                 del_doc_resp = await client.delete("/api/documents/sample.pdf", headers=headers)
                 list_chats_resp = await client.get("/api/chats", headers=headers)
                 chat_detail_resp = await client.get("/api/chats/chat-1", headers=headers)
+                rename_resp = await client.patch(
+                    "/api/chats/chat-1",
+                    headers=headers,
+                    json={"title": "Renamed chat"},
+                )
                 del_chat_resp = await client.delete("/api/chats/chat-1", headers=headers)
 
         self.assertEqual(list_docs_resp.json(), {"documents": docs})
@@ -194,6 +268,9 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         mock_del_doc.assert_called_once_with("sample.pdf", "user-123", FAKE_DB)
         self.assertEqual(list_chats_resp.json(), {"chats": chats})
         self.assertEqual(chat_detail_resp.json(), detail)
+        self.assertEqual(rename_resp.status_code, 200)
+        self.assertEqual(rename_resp.json()["chat"]["title"], "Renamed chat")
+        mock_rename.assert_called_once_with("chat-1", "user-123", "Renamed chat", FAKE_DB)
         self.assertEqual(del_chat_resp.json(), {"deleted": True, "chat_id": "chat-1"})
         mock_del_chat.assert_called_once_with("chat-1", "user-123", FAKE_DB)
 

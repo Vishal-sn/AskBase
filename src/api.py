@@ -7,33 +7,41 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from src.ingest import ingest_pdf_bytes
+from src.document_loader import SUPPORTED_EXTENSIONS
+from src.ingest import ingest_file_bytes
 from src.qa import answer_question
 from src.supabase_client import (
     append_chat_exchange,
     create_chat,
     delete_chat,
     delete_document,
+    document_exists,
     get_chat_with_messages,
     get_public_supabase_config,
     get_scoped_client,
     get_user_from_token,
     list_chats,
     list_documents,
+    rename_chat,
 )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST_DIR = ROOT_DIR / "frontend" / "dist"
 
 
-def validate_uploaded_pdf(filename, data):
-    """Validate uploaded PDF bytes and return a sanitized basename."""
+def validate_uploaded_file(filename, data):
+    """Validate uploaded document bytes and return a sanitized basename."""
     safe_name = Path(filename or "").name
-    if not safe_name or not safe_name.lower().endswith(".pdf"):
-        raise ValueError("Please upload a valid .pdf file.")
+    ext = Path(safe_name).suffix.lower()
+    if not safe_name or ext not in SUPPORTED_EXTENSIONS:
+        supported = ", ".join(SUPPORTED_EXTENSIONS)
+        raise ValueError(f"Unsupported file type. Supported formats: {supported}.")
     if not data:
-        raise ValueError("Uploaded PDF file is empty.")
+        raise ValueError("Uploaded file is empty.")
     return safe_name
+
+
+validate_uploaded_pdf = validate_uploaded_file
 
 
 def _extract_bearer_token(request):
@@ -107,20 +115,46 @@ async def upload_pdf(request):
     finally:
         await uploaded.close()
     try:
-        safe_name = validate_uploaded_pdf(uploaded.filename, data)
+        safe_name = validate_uploaded_file(uploaded.filename, data)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
 
+    on_duplicate = (
+        request.query_params.get("on_duplicate")
+        or (form.get("on_duplicate") if isinstance(form.get("on_duplicate"), str) else "")
+        or "error"
+    ).strip().lower()
+
     try:
+        exists = await run_in_threadpool(document_exists, safe_name, user["id"], db_client)
+        if exists:
+            if on_duplicate == "skip":
+                return JSONResponse(
+                    {"document_name": safe_name, "skipped": True, "pages": 0, "chunks": 0},
+                    status_code=200,
+                )
+            if on_duplicate != "replace":
+                return JSONResponse(
+                    {
+                        "error": f"'{safe_name}' is already uploaded.",
+                        "code": "DUPLICATE_DOCUMENT",
+                        "document_name": safe_name,
+                    },
+                    status_code=409,
+                )
+
         summary = await run_in_threadpool(
-            ingest_pdf_bytes,
+            ingest_file_bytes,
             safe_name,
             data,
             user["id"],
             db_client,
+            on_duplicate == "replace",
         )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception as exc:
-        return JSONResponse({"error": f"Failed to ingest PDF: {exc}"}, status_code=500)
+        return JSONResponse({"error": f"Failed to ingest document: {exc}"}, status_code=500)
 
     if summary["chunks"] == 0:
         return JSONResponse(
@@ -174,6 +208,31 @@ async def get_chat_detail(request):
     if detail is None:
         return JSONResponse({"error": "Chat not found."}, status_code=404)
     return JSONResponse(detail, status_code=200)
+
+
+async def update_chat_title(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    chat_id = request.path_params.get("chat_id", "").strip()
+    if not chat_id:
+        return JSONResponse({"error": "Chat ID is required."}, status_code=400)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
+    title = (payload.get("title") or "").strip() if isinstance(payload, dict) else ""
+    if not title:
+        return JSONResponse({"error": "Chat title must not be empty."}, status_code=400)
+    try:
+        updated = await run_in_threadpool(rename_chat, chat_id, user["id"], title, db_client)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to rename chat: {exc}"}, status_code=500)
+    if updated is None:
+        return JSONResponse({"error": "Chat not found."}, status_code=404)
+    return JSONResponse({"chat": updated}, status_code=200)
 
 
 async def remove_chat(request):
@@ -273,6 +332,7 @@ routes = [
     Route("/api/chats", get_chats, methods=["GET"]),
     Route("/api/chats", new_chat, methods=["POST"]),
     Route("/api/chats/{chat_id}", get_chat_detail, methods=["GET"]),
+    Route("/api/chats/{chat_id}", update_chat_title, methods=["PATCH"]),
     Route("/api/chats/{chat_id}", remove_chat, methods=["DELETE"]),
     Route("/api/ask", ask_question, methods=["POST"]),
 ]

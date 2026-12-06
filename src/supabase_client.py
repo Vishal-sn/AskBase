@@ -146,6 +146,20 @@ def list_documents(user_id=None, client=None):
     return docs
 
 
+def document_exists(document_name, user_id=None, client=None):
+    """Check whether a document with the given name already exists for the user."""
+    db = client or supabase
+    query = (
+        db.table("document_chunks")
+        .select("document_name")
+        .eq("document_name", document_name)
+    )
+    if user_id:
+        query = query.eq("user_id", user_id)
+    response = query.limit(1).execute()
+    return len(response.data or []) > 0
+
+
 def delete_document(document_name, user_id=None, client=None):
     """Delete all stored chunks for a document name and return deleted count."""
     db = client or supabase
@@ -232,6 +246,26 @@ def append_chat_exchange(chat_id, user_id, question, answer, sources, client=Non
     db.table("chats").update({
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }).eq("id", chat_id).eq("user_id", user_id).execute()
+
+
+def rename_chat(chat_id, user_id, title, client=None):
+    """Update a user's chat title and return the updated chat record or None."""
+    db = client or supabase
+    clean_title = (title or "").strip()[:80]
+    if not clean_title:
+        raise ValueError("Chat title must not be empty.")
+    response = (
+        db.table("chats")
+        .update({
+            "title": clean_title,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        .eq("id", chat_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    rows = response.data or []
+    return rows[0] if rows else None
 
 
 def delete_chat(chat_id, user_id, client=None):

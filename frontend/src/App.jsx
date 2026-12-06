@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Moon,
   PanelLeftClose,
+  Pencil,
   Plus,
   RefreshCw,
   SquarePen,
@@ -25,7 +26,10 @@ import {
 } from "lucide-react";
 import { apiUrl, getSupabaseClient } from "./supabaseClient";
 
-const APP_VERSION = "v2.0";
+const APP_VERSION = "v2.1";
+const SUPPORTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
+const ACCEPT_FILE_TYPES =
+  ".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown";
 
 const STARTER_CARDS = [
   {
@@ -93,6 +97,7 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
   const [uploadBanner, setUploadBanner] = useState(null);
+  const [duplicatePrompt, setDuplicatePrompt] = useState(null);
 
   const [documents, setDocuments] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
@@ -102,6 +107,9 @@ export default function App() {
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
   const [loadingChat, setLoadingChat] = useState(false);
+  const [editingChatId, setEditingChatId] = useState(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
 
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
@@ -137,6 +145,12 @@ export default function App() {
     let active = true;
     let subscription = null;
 
+    const clearOAuthHash = () => {
+      if (window.location.hash) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+    };
+
     getSupabaseClient()
       .then(async (supabase) => {
         const { data, error } = await supabase.auth.getSession();
@@ -144,10 +158,14 @@ export default function App() {
         if (error) setAuthError(error.message);
         setSession(data?.session || null);
         setAuthReady(true);
+        clearOAuthHash();
 
-        const listener = supabase.auth.onAuthStateChange((_event, nextSession) => {
+        const listener = supabase.auth.onAuthStateChange((event, nextSession) => {
           if (!active) return;
           setSession(nextSession || null);
+          if (event === "SIGNED_IN") {
+            clearOAuthHash();
+          }
         });
         subscription = listener.data.subscription;
       })
@@ -288,6 +306,36 @@ export default function App() {
     }
   }
 
+  function startRenameChat(chat, e) {
+    e.stopPropagation();
+    setEditingChatId(chat.id);
+    setEditingTitle(chat.title);
+  }
+
+  async function saveRenameChat(chatId) {
+    const trimmed = editingTitle.trim();
+    if (!trimmed || savingTitle) return;
+    setSavingTitle(true);
+    try {
+      const res = await fetch(apiUrl(`/api/chats/${chatId}`), {
+        method: "PATCH",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ title: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to rename chat.");
+      setChats((prev) =>
+        prev.map((c) => (c.id === chatId ? { ...c, title: data.chat.title } : c))
+      );
+      setEditingChatId(null);
+      setEditingTitle("");
+    } catch (err) {
+      setUploadBanner({ type: "error", text: err.message });
+    } finally {
+      setSavingTitle(false);
+    }
+  }
+
   function handleNewChat() {
     setActiveChatId(null);
     setMessages([]);
@@ -297,16 +345,23 @@ export default function App() {
   function handleSelectFiles(fileList) {
     if (!fileList?.length) return;
     const incoming = Array.from(fileList);
-    const valid = incoming.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    const valid = incoming.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return SUPPORTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    });
     const invalidCount = incoming.length - valid.length;
 
     if (invalidCount > 0) {
-      setUploadBanner({ type: "error", text: "Only .pdf files are supported." });
+      setUploadBanner({
+        type: "error",
+        text: "Unsupported file type. Use PDF, DOCX, TXT, or MD.",
+      });
     } else {
       setUploadBanner(null);
     }
 
     if (valid.length > 0) {
+      setDuplicatePrompt(null);
       setQueuedFiles((prev) => {
         const existingNames = new Set(prev.map((f) => `${f.name}-${f.size}`));
         const unique = valid.filter((f) => !existingNames.has(`${f.name}-${f.size}`));
@@ -317,38 +372,96 @@ export default function App() {
 
   function removeQueuedFile(idx) {
     setQueuedFiles((prev) => prev.filter((_, i) => i !== idx));
+    setDuplicatePrompt(null);
   }
 
-  async function handleUploadAll() {
-    if (queuedFiles.length === 0 || uploading) return;
+  async function processUploadQueue(
+    files,
+    startIndex = 0,
+    firstResolution = null,
+    stats = { uploaded: 0, skipped: 0, chunks: 0 }
+  ) {
+    if (files.length === 0) return;
     setUploading(true);
     setUploadBanner(null);
+    setDuplicatePrompt(null);
 
-    const results = [];
+    const existingNames = new Set(documents.map((d) => d.document_name));
+    const currentStats = { ...stats };
+
     try {
-      for (let i = 0; i < queuedFiles.length; i += 1) {
-        const file = queuedFiles[i];
-        setUploadStatus(`Uploading ${i + 1}/${queuedFiles.length}...`);
+      for (let i = startIndex; i < files.length; i += 1) {
+        const file = files[i];
+        const resolution = i === startIndex ? firstResolution : null;
 
+        if (!resolution && existingNames.has(file.name)) {
+          setSidebarOpen(true);
+          setDuplicatePrompt({
+            file,
+            files,
+            index: i,
+            stats: currentStats,
+          });
+          setUploading(false);
+          setUploadStatus("");
+          return;
+        }
+
+        if (resolution === "skip") {
+          currentStats.skipped += 1;
+          continue;
+        }
+
+        setUploadStatus(`Uploading ${i + 1}/${files.length}...`);
         const formData = new FormData();
         formData.append("file", file);
 
-        const res = await fetch(apiUrl("/api/upload"), {
+        const query = resolution ? `?on_duplicate=${resolution}` : "";
+        const res = await fetch(apiUrl(`/api/upload${query}`), {
           method: "POST",
           headers: authHeaders(),
           body: formData,
         });
         const data = await res.json();
+
+        if (res.status === 409 && data.code === "DUPLICATE_DOCUMENT") {
+          setSidebarOpen(true);
+          setDuplicatePrompt({
+            file,
+            files,
+            index: i,
+            stats: currentStats,
+          });
+          setUploading(false);
+          setUploadStatus("");
+          return;
+        }
+
         if (!res.ok) {
           throw new Error(data.error || `Failed to upload ${file.name}`);
         }
-        results.push(data);
+
+        if (data.skipped) {
+          currentStats.skipped += 1;
+        } else {
+          currentStats.uploaded += 1;
+          currentStats.chunks += data.chunks || 0;
+          existingNames.add(file.name);
+        }
       }
 
-      const totalChunks = results.reduce((sum, item) => sum + (item.chunks || 0), 0);
+      const parts = [];
+      if (currentStats.uploaded > 0) {
+        parts.push(
+          `Uploaded ${currentStats.uploaded} file${currentStats.uploaded > 1 ? "s" : ""} (${currentStats.chunks} chunks)`
+        );
+      }
+      if (currentStats.skipped > 0) {
+        parts.push(`skipped ${currentStats.skipped} duplicate${currentStats.skipped > 1 ? "s" : ""}`);
+      }
       setUploadBanner({
         type: "success",
-        text: `Uploaded ${results.length} PDF${results.length > 1 ? "s" : ""} (${totalChunks} chunks).`,
+        text: `${parts.join(", ") || "Done"}.`,
       });
       setQueuedFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -359,6 +472,21 @@ export default function App() {
       setUploading(false);
       setUploadStatus("");
     }
+  }
+
+  function handleUploadAll() {
+    if (queuedFiles.length === 0 || uploading) return;
+    processUploadQueue(queuedFiles);
+  }
+
+  function resolveDuplicate(choice) {
+    if (!duplicatePrompt) return;
+    if (choice === "cancel") {
+      setDuplicatePrompt(null);
+      return;
+    }
+    const { files, index, stats } = duplicatePrompt;
+    processUploadQueue(files, index, choice, stats);
   }
 
   async function handleDeleteDocument(documentName) {
@@ -552,25 +680,82 @@ export default function App() {
                   key={chat.id}
                   className={`chat-history-item ${activeChatId === chat.id ? "active" : ""}`}
                 >
-                  <button
-                    type="button"
-                    className="chat-history-btn"
-                    onClick={() => openChat(chat.id)}
-                    title={chat.title}
-                  >
-                    <MessageSquare size={13} style={{ flexShrink: 0 }} />
-                    <span className="chat-history-title">{chat.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    style={{ width: 24, height: 24 }}
-                    onClick={(e) => handleDeleteChat(chat.id, e)}
-                    title="Delete chat"
-                    aria-label={`Delete ${chat.title}`}
-                  >
-                    <Trash2 size={12} />
-                  </button>
+                  {editingChatId === chat.id ? (
+                    <>
+                      <input
+                        type="text"
+                        className="chat-rename-input"
+                        value={editingTitle}
+                        autoFocus
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") saveRenameChat(chat.id);
+                          if (e.key === "Escape") {
+                            setEditingChatId(null);
+                            setEditingTitle("");
+                          }
+                        }}
+                      />
+                      <div className="chat-item-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 24, height: 24 }}
+                          disabled={savingTitle || !editingTitle.trim()}
+                          onClick={() => saveRenameChat(chat.id)}
+                          title="Save title"
+                        >
+                          <Check size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 24, height: 24 }}
+                          onClick={() => {
+                            setEditingChatId(null);
+                            setEditingTitle("");
+                          }}
+                          title="Cancel rename"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="chat-history-btn"
+                        onClick={() => openChat(chat.id)}
+                        title={chat.title}
+                      >
+                        <MessageSquare size={13} style={{ flexShrink: 0 }} />
+                        <span className="chat-history-title">{chat.title}</span>
+                      </button>
+                      <div className="chat-item-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 24, height: 24 }}
+                          onClick={(e) => startRenameChat(chat, e)}
+                          title="Rename chat"
+                          aria-label={`Rename ${chat.title}`}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          style={{ width: 24, height: 24 }}
+                          onClick={(e) => handleDeleteChat(chat.id, e)}
+                          title="Delete chat"
+                          aria-label={`Delete ${chat.title}`}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -579,7 +764,7 @@ export default function App() {
 
         <section className="side-section">
           <div className="side-section-head">
-            <span className="side-label">Upload PDFs</span>
+            <span className="side-label">Upload Documents</span>
           </div>
 
           <label
@@ -598,12 +783,13 @@ export default function App() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,application/pdf"
+              accept={ACCEPT_FILE_TYPES}
               multiple
               onChange={(e) => handleSelectFiles(e.target.files)}
             />
             <UploadCloud size={20} className="dropzone-icon" />
-            <div className="dropzone-title">Drop PDFs or click</div>
+            <div className="dropzone-title">Drop files or click</div>
+            <div className="dropzone-sub">PDF, DOCX, TXT, MD</div>
           </label>
 
           {queuedFiles.length > 0 && (
@@ -653,6 +839,37 @@ export default function App() {
             )}
           </button>
 
+          {duplicatePrompt && (
+            <div className="duplicate-card">
+              <div>
+                <strong>{duplicatePrompt.file.name}</strong> is already uploaded.
+              </div>
+              <div className="duplicate-actions">
+                <button
+                  type="button"
+                  className="mini-btn primary"
+                  onClick={() => resolveDuplicate("replace")}
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => resolveDuplicate("skip")}
+                >
+                  Skip
+                </button>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => resolveDuplicate("cancel")}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {uploadBanner && (
             <div className={`banner ${uploadBanner.type}`}>
               {uploadBanner.type === "success" ? (
@@ -682,7 +899,7 @@ export default function App() {
 
           {documents.length === 0 ? (
             <div className="empty-docs">
-              {loadingDocs ? "Loading documents..." : "No PDFs uploaded yet."}
+              {loadingDocs ? "Loading documents..." : "No documents uploaded yet."}
             </div>
           ) : (
             <ul className="doc-list">
@@ -963,8 +1180,8 @@ export default function App() {
                 type="button"
                 className="icon-btn"
                 onClick={() => fileInputRef.current?.click()}
-                title="Attach PDF"
-                aria-label="Attach PDF"
+                title="Attach document (PDF, DOCX, TXT, MD)"
+                aria-label="Attach document"
               >
                 <Plus size={19} />
               </button>
@@ -973,7 +1190,7 @@ export default function App() {
                 ref={textareaRef}
                 rows={1}
                 className="composer-input"
-                placeholder="Ask AskBase about your uploaded PDFs..."
+                placeholder="Ask AskBase about your uploaded documents..."
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={handleKeyDown}

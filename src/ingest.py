@@ -1,12 +1,11 @@
-
 from pathlib import Path
-from src.document_loader import load_pdf, load_pdf_bytes
+from src.document_loader import load_document_bytes, load_pdf
 from src.chunker import chunk_text
 from src.embedding import generate_embeddings
-from src.supabase_client import store_chunks
+from src.supabase_client import delete_document, store_chunks
 
 
-def _ingest_pages(pages, document_name, user_id=None, db_client=None):
+def _ingest_pages(pages, document_name, user_id=None, db_client=None, replace=False):
     all_chunks = []
 
     print("Splitting document into chunks...")
@@ -21,7 +20,7 @@ def _ingest_pages(pages, document_name, user_id=None, db_client=None):
             })
 
     if not all_chunks:
-        print("No text found in the PDF.")
+        print("No text found in the document.")
         return {
             "document_name": document_name,
             "pages": len(pages),
@@ -34,6 +33,9 @@ def _ingest_pages(pages, document_name, user_id=None, db_client=None):
 
     texts = [chunk["text"] for chunk in all_chunks]
     embeddings = generate_embeddings(texts)
+
+    if replace:
+        delete_document(document_name, user_id=user_id, client=db_client)
 
     print("Saving chunks to Supabase...")
 
@@ -60,14 +62,26 @@ def ingest_document(pdf_path, user_id=None, db_client=None):
     return _ingest_pages(pages, document_name, user_id=user_id, db_client=db_client)
 
 
-def ingest_pdf_bytes(document_name, data, user_id=None, db_client=None):
-    """Ingest PDF bytes directly in memory without writing to local disk."""
+def ingest_file_bytes(document_name, data, user_id=None, db_client=None, replace=False):
+    """Ingest document bytes (PDF, DOCX, TXT, MD) directly in memory."""
     safe_name = Path(document_name).name
-    print(f"\nReading PDF {safe_name} from memory...")
-    pages = load_pdf_bytes(data)
-    return _ingest_pages(pages, safe_name, user_id=user_id, db_client=db_client)
+    print(f"\nReading {safe_name} from memory...")
+    pages = load_document_bytes(safe_name, data)
+    return _ingest_pages(
+        pages,
+        safe_name,
+        user_id=user_id,
+        db_client=db_client,
+        replace=replace,
+    )
 
 
-if __name__ == "__main__":
-    pdf_path = input("Enter PDF path: ").strip().strip('"')
-    ingest_document(pdf_path)
+def ingest_pdf_bytes(document_name, data, user_id=None, db_client=None, replace=False):
+    """Backwards-compatible alias for ingest_file_bytes."""
+    return ingest_file_bytes(
+        document_name,
+        data,
+        user_id=user_id,
+        db_client=db_client,
+        replace=replace,
+    )
