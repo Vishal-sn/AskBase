@@ -80,7 +80,6 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [deletingName, setDeletingName] = useState(null);
 
-  const [topK, setTopK] = useState(5);
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [messages, setMessages] = useState([]);
@@ -183,7 +182,7 @@ export default function App() {
       const totalChunks = results.reduce((sum, item) => sum + (item.chunks || 0), 0);
       setUploadBanner({
         type: "success",
-        text: `Indexed ${results.length} PDF${results.length > 1 ? "s" : ""} (${totalChunks} chunks) into Supabase.`,
+        text: `Uploaded ${results.length} PDF${results.length > 1 ? "s" : ""} (${totalChunks} chunks).`,
       });
       setQueuedFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -228,7 +227,7 @@ export default function App() {
       const res = await fetch(apiUrl("/api/ask"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: cleaned, top_k: topK }),
+        body: JSON.stringify({ question: cleaned, top_k: 5 }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -289,7 +288,6 @@ export default function App() {
           >
             <PanelLeftClose size={18} />
           </button>
-          <span className="model-badge">Gemini 3.5 Flash</span>
         </div>
 
         <button
@@ -332,7 +330,6 @@ export default function App() {
             />
             <UploadCloud size={20} className="dropzone-icon" />
             <div className="dropzone-title">Drop PDFs or click</div>
-            <div className="dropzone-sub">Indexed directly into Supabase</div>
           </label>
 
           {queuedFiles.length > 0 && (
@@ -377,7 +374,7 @@ export default function App() {
             ) : (
               <>
                 <UploadCloud size={14} />
-                Upload to Supabase
+                Upload
               </>
             )}
           </button>
@@ -463,20 +460,6 @@ export default function App() {
             </ul>
           )}
         </section>
-
-        <div className="sidebar-footer">
-          <div className="slider-row">
-            <span>Top matching chunks</span>
-            <span className="slider-badge">{topK}</span>
-          </div>
-          <input
-            type="range"
-            min={1}
-            max={10}
-            value={topK}
-            onChange={(e) => setTopK(Number(e.target.value))}
-          />
-        </div>
       </aside>
 
       <main className="main">
@@ -682,7 +665,7 @@ export default function App() {
                   disabled={uploading}
                   onClick={handleUploadAll}
                 >
-                  {uploading ? uploadStatus || "Indexing..." : "Index to Supabase"}
+                  {uploading ? uploadStatus || "Uploading..." : "Upload"}
                 </button>
               </div>
             )}
