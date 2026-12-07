@@ -79,9 +79,17 @@ class TestEmbeddingAndRetriever(unittest.TestCase):
                 "page_number": 3,
                 "similarity": 0.9123,
                 "content": "Refunds are issued within 14 days.",
-            }
+            },
+            {
+                "document_name": "Architecture-Notes.pdf",
+                "source_tab_name": "Research",
+                "page_number": 2,
+                "similarity": 0.85,
+                "content": "Spacie note excerpt.",
+            },
         ])
         self.assertIn("[1] (sample.pdf, p. 3 | similarity: 0.912)", formatted)
+        self.assertIn("[2] (Architecture-Notes.pdf - Research, p. 2 | similarity: 0.850)", formatted)
         self.assertIn("Refunds are issued within 14 days.", formatted)
 
 

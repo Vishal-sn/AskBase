@@ -10,19 +10,29 @@ from starlette.staticfiles import StaticFiles
 from src.document_loader import SUPPORTED_EXTENSIONS
 from src.ingest import ingest_file_bytes
 from src.qa import answer_question
+from src.spacie_connector import (
+    decrypt_token,
+    encrypt_token,
+    fetch_spacie_pdfs,
+    resolve_spacie_base_url,
+    sync_spacie_pdfs_for_user,
+)
 from src.supabase_client import (
     append_chat_exchange,
     create_chat,
     delete_chat,
     delete_document,
+    delete_spacie_connection,
     document_exists,
     get_chat_with_messages,
     get_public_supabase_config,
     get_scoped_client,
+    get_spacie_connection,
     get_user_from_token,
     list_chats,
     list_documents,
     rename_chat,
+    upsert_spacie_connection,
 )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -319,6 +329,128 @@ async def ask_question(request):
     )
 
 
+async def get_spacie_status(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    default_url = (os.getenv("SPACIE_BASE_URL") or "").strip().rstrip("/")
+    try:
+        conn = await run_in_threadpool(get_spacie_connection, user["id"], db_client)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to load Spacie connection: {exc}"}, status_code=500)
+
+    if not conn:
+        return JSONResponse({"connected": False, "default_base_url": default_url}, status_code=200)
+
+    return JSONResponse(
+        {
+            "connected": True,
+            "spacie_base_url": conn.get("spacie_base_url"),
+            "spacie_email": conn.get("spacie_email"),
+            "last_synced_at": conn.get("last_synced_at"),
+            "default_base_url": default_url,
+        },
+        status_code=200,
+    )
+
+
+async def connect_spacie(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
+
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
+
+    raw_url = payload.get("spacie_base_url") or payload.get("base_url")
+    raw_token = payload.get("token") or payload.get("pat_token")
+
+    try:
+        base_url = resolve_spacie_base_url(raw_url)
+        listing = await run_in_threadpool(fetch_spacie_pdfs, base_url, raw_token)
+        token_encrypted = encrypt_token(raw_token)
+        spacie_email = (listing.get("user") or {}).get("email")
+
+        await run_in_threadpool(
+            upsert_spacie_connection,
+            user["id"],
+            base_url,
+            token_encrypted,
+            spacie_email,
+            db_client,
+        )
+        sync_summary = await run_in_threadpool(
+            sync_spacie_pdfs_for_user,
+            user["id"],
+            db_client,
+            base_url,
+            raw_token,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to connect Spacie: {exc}"}, status_code=500)
+
+    return JSONResponse(
+        {
+            "connected": True,
+            "spacie_base_url": base_url,
+            "spacie_email": spacie_email or sync_summary.get("spacieEmail"),
+            "last_synced_at": sync_summary.get("lastSyncedAt"),
+            "sync": sync_summary,
+        },
+        status_code=200,
+    )
+
+
+async def sync_spacie(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    try:
+        conn = await run_in_threadpool(get_spacie_connection, user["id"], db_client)
+        if not conn:
+            return JSONResponse({"error": "Spacie is not connected."}, status_code=404)
+        token = decrypt_token(conn.get("token_encrypted"))
+        sync_summary = await run_in_threadpool(
+            sync_spacie_pdfs_for_user,
+            user["id"],
+            db_client,
+            conn.get("spacie_base_url"),
+            token,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to sync Spacie PDFs: {exc}"}, status_code=500)
+
+    return JSONResponse(
+        {
+            "connected": True,
+            "spacie_base_url": conn.get("spacie_base_url"),
+            "spacie_email": sync_summary.get("spacieEmail") or conn.get("spacie_email"),
+            "last_synced_at": sync_summary.get("lastSyncedAt"),
+            "sync": sync_summary,
+        },
+        status_code=200,
+    )
+
+
+async def disconnect_spacie(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    try:
+        await run_in_threadpool(delete_spacie_connection, user["id"], db_client)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to disconnect Spacie: {exc}"}, status_code=500)
+    return JSONResponse({"connected": False}, status_code=200)
+
+
 async def root_status(_request):
     return JSONResponse({"service": "AskBase API", "status": "ok"})
 
@@ -329,6 +461,10 @@ routes = [
     Route("/api/documents", get_documents, methods=["GET"]),
     Route("/api/documents/{document_name:path}", remove_document, methods=["DELETE"]),
     Route("/api/upload", upload_pdf, methods=["POST"]),
+    Route("/api/integrations/spacie", get_spacie_status, methods=["GET"]),
+    Route("/api/integrations/spacie/connect", connect_spacie, methods=["POST"]),
+    Route("/api/integrations/spacie/sync", sync_spacie, methods=["POST"]),
+    Route("/api/integrations/spacie", disconnect_spacie, methods=["DELETE"]),
     Route("/api/chats", get_chats, methods=["GET"]),
     Route("/api/chats", new_chat, methods=["POST"]),
     Route("/api/chats/{chat_id}", get_chat_detail, methods=["GET"]),

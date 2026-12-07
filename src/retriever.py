@@ -31,12 +31,14 @@ def format_context(chunks):
 
     for idx, chunk in enumerate(chunks, start=1):
         doc_name = chunk.get("document_name") or "unknown"
+        tab_name = chunk.get("source_tab_name")
+        source_label = f"{doc_name} - {tab_name}" if tab_name else doc_name
         page = chunk.get("page_number")
         page_label = f"p. {page}" if page is not None else "p. ?"
         similarity = chunk.get("similarity")
         score_label = f" | similarity: {similarity:.3f}" if isinstance(similarity, (int, float)) else ""
         content = (chunk.get("content") or "").strip()
 
-        sections.append(f"[{idx}] ({doc_name}, {page_label}{score_label})\n{content}")
+        sections.append(f"[{idx}] ({source_label}, {page_label}{score_label})\n{content}")
 
     return "\n\n---\n\n".join(sections)

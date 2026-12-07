@@ -21,7 +21,7 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "sb_publishable_test_key")
 
 from api.index import app as vercel_app  # noqa: E402
-from src import api, document_loader, ingest, supabase_client  # noqa: E402
+from src import api, document_loader, ingest, spacie_connector, supabase_client  # noqa: E402
 
 
 FAKE_USER = {"id": "user-123", "email": "alice@example.com", "name": "Alice"}
@@ -273,6 +273,126 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         mock_rename.assert_called_once_with("chat-1", "user-123", "Renamed chat", FAKE_DB)
         self.assertEqual(del_chat_resp.json(), {"deleted": True, "chat_id": "chat-1"})
         mock_del_chat.assert_called_once_with("chat-1", "user-123", FAKE_DB)
+
+    def test_spacie_token_encryption_and_sync(self):
+        with patch.dict(os.environ, {"SPACIE_TOKEN_SECRET": "super-secret-test-key"}):
+            token = "spacie_pat_abcdef123456_deadbeef"
+            encrypted = spacie_connector.encrypt_token(token)
+            self.assertNotIn(token, encrypted)
+            self.assertEqual(spacie_connector.decrypt_token(encrypted), token)
+
+        mock_http = MagicMock()
+        mock_http.get.side_effect = [
+            MagicMock(
+                status_code=200,
+                json=lambda: {
+                    "user": {"email": "alice@gmail.com"},
+                    "pdfs": [
+                        {
+                            "id": "pdf-new",
+                            "title": "Architecture-Notes.pdf",
+                            "tab_name": "Research",
+                            "download_path": "/api/spacie/pdfs/pdf-new/file",
+                        },
+                        {
+                            "id": "pdf-existing",
+                            "title": "Existing.pdf",
+                            "tab_name": "Notes",
+                            "download_path": "/api/spacie/pdfs/pdf-existing/file",
+                        },
+                    ],
+                },
+            ),
+            MagicMock(status_code=200, content=b"%PDF-1.4 decrypted bytes"),
+        ]
+
+        with patch.object(
+            spacie_connector, "get_synced_spacie_ids", return_value={"pdf-existing", "pdf-deleted"}
+        ), patch.object(
+            spacie_connector, "delete_document_by_external_id", return_value=3
+        ) as mock_del_ext, patch.object(
+            spacie_connector, "ingest_file_bytes", return_value={"chunks": 5}
+        ) as mock_ingest, patch.object(
+            spacie_connector, "update_spacie_last_synced", return_value="2026-12-08T00:00:00Z"
+        ):
+            result = spacie_connector.sync_spacie_pdfs_for_user(
+                "user-123",
+                FAKE_DB,
+                "https://spacie.example.com/",
+                "spacie_pat_abc_123",
+                http_client=mock_http,
+            )
+
+        self.assertEqual(result["totalRemote"], 2)
+        self.assertEqual(result["importedCount"], 1)
+        self.assertEqual(result["removedCount"], 3)
+        mock_del_ext.assert_called_once_with("user-123", "spacie", "pdf-deleted", client=FAKE_DB)
+        mock_ingest.assert_called_once_with(
+            "Architecture-Notes.pdf",
+            b"%PDF-1.4 decrypted bytes",
+            user_id="user-123",
+            db_client=FAKE_DB,
+            source="spacie",
+            external_id="pdf-new",
+            source_tab_name="Research",
+        )
+
+    async def test_spacie_endpoints_connect_sync_status_and_disconnect(self):
+        with patch.dict(os.environ, {"SPACIE_TOKEN_SECRET": "endpoint-secret"}), patch.object(
+            api, "get_user_from_token", return_value=FAKE_USER
+        ), patch.object(
+            api, "get_scoped_client", return_value=FAKE_DB
+        ), patch.object(
+            api, "fetch_spacie_pdfs", return_value={"user": {"email": "alice@gmail.com"}, "pdfs": []}
+        ), patch.object(
+            api, "upsert_spacie_connection"
+        ) as mock_upsert, patch.object(
+            api,
+            "sync_spacie_pdfs_for_user",
+            return_value={
+                "totalRemote": 1,
+                "importedCount": 1,
+                "removedCount": 0,
+                "lastSyncedAt": "2026-12-08T00:00:00Z",
+                "spacieEmail": "alice@gmail.com",
+            },
+        ), patch.object(
+            api,
+            "get_spacie_connection",
+            return_value={
+                "spacie_base_url": "https://spacie.example.com",
+                "token_encrypted": api.encrypt_token("spacie_pat_abc_123"),
+                "spacie_email": "alice@gmail.com",
+                "last_synced_at": "2026-12-08T00:00:00Z",
+            },
+        ), patch.object(
+            api, "delete_spacie_connection", return_value=True
+        ) as mock_del_conn:
+            transport = httpx.ASGITransport(app=api.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                headers = {"Authorization": "Bearer valid-token"}
+                conn_resp = await client.post(
+                    "/api/integrations/spacie/connect",
+                    headers=headers,
+                    json={
+                        "spacie_base_url": "https://spacie.example.com",
+                        "token": "spacie_pat_abc_123",
+                    },
+                )
+                status_resp = await client.get("/api/integrations/spacie", headers=headers)
+                sync_resp = await client.post("/api/integrations/spacie/sync", headers=headers)
+                disc_resp = await client.delete("/api/integrations/spacie", headers=headers)
+
+        self.assertEqual(conn_resp.status_code, 200)
+        self.assertTrue(conn_resp.json()["connected"])
+        mock_upsert.assert_called_once()
+        self.assertEqual(status_resp.status_code, 200)
+        self.assertEqual(status_resp.json()["spacie_email"], "alice@gmail.com")
+        self.assertEqual(sync_resp.status_code, 200)
+        self.assertEqual(sync_resp.json()["sync"]["importedCount"], 1)
+        self.assertEqual(disc_resp.status_code, 200)
+        self.assertFalse(disc_resp.json()["connected"])
+        mock_del_conn.assert_called_once_with("user-123", FAKE_DB)
 
 
 if __name__ == "__main__":

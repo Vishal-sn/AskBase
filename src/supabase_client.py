@@ -82,7 +82,16 @@ def get_scoped_client(access_token=None):
     )
 
 
-def store_chunks(chunks, embeddings, document_name, user_id=None, client=None):
+def store_chunks(
+    chunks,
+    embeddings,
+    document_name,
+    user_id=None,
+    client=None,
+    source="upload",
+    external_id=None,
+    source_tab_name=None,
+):
     """Store document chunks and their embeddings in Supabase."""
     db = client or supabase
     records = []
@@ -93,9 +102,14 @@ def store_chunks(chunks, embeddings, document_name, user_id=None, client=None):
             "page_number": chunk["page_number"],
             "content": chunk["text"],
             "embedding": _to_vector_list(embedding),
+            "source": source or "upload",
         }
         if user_id:
             record["user_id"] = user_id
+        if external_id:
+            record["external_id"] = external_id
+        if source_tab_name:
+            record["source_tab_name"] = source_tab_name
         records.append(record)
 
     response = db.table("document_chunks").insert(records).execute()
@@ -116,9 +130,9 @@ def search_chunks(query_embedding, match_count=5, client=None):
 
 
 def list_documents(user_id=None, client=None):
-    """Return distinct indexed documents with page and chunk counts."""
+    """Return distinct indexed documents with page, chunk, and source metadata."""
     db = client or supabase
-    query = db.table("document_chunks").select("document_name, page_number")
+    query = db.table("document_chunks").select("document_name, page_number, source, source_tab_name")
     if user_id:
         query = query.eq("user_id", user_id)
     response = query.execute()
@@ -129,16 +143,31 @@ def list_documents(user_id=None, client=None):
         name = row.get("document_name")
         if not name:
             continue
-        entry = grouped.setdefault(name, {"document_name": name, "pages": set(), "chunks": 0})
+        entry = grouped.setdefault(
+            name,
+            {
+                "document_name": name,
+                "pages": set(),
+                "chunks": 0,
+                "source": row.get("source") or "upload",
+                "source_tab_name": row.get("source_tab_name"),
+            },
+        )
         entry["chunks"] += 1
         if row.get("page_number") is not None:
             entry["pages"].add(row["page_number"])
+        if row.get("source") == "spacie":
+            entry["source"] = "spacie"
+            if row.get("source_tab_name"):
+                entry["source_tab_name"] = row["source_tab_name"]
 
     docs = [
         {
             "document_name": entry["document_name"],
             "pages": len(entry["pages"]),
             "chunks": entry["chunks"],
+            "source": entry["source"],
+            "source_tab_name": entry["source_tab_name"],
         }
         for entry in grouped.values()
     ]
@@ -168,6 +197,90 @@ def delete_document(document_name, user_id=None, client=None):
         query = query.eq("user_id", user_id)
     response = query.execute()
     return len(response.data or [])
+
+
+def get_synced_spacie_ids(user_id, client=None):
+    """Return the set of external Spacie PDF IDs already indexed for a user."""
+    db = client or supabase
+    response = (
+        db.table("document_chunks")
+        .select("external_id")
+        .eq("user_id", user_id)
+        .eq("source", "spacie")
+        .execute()
+    )
+    return {
+        row["external_id"]
+        for row in (response.data or [])
+        if row.get("external_id")
+    }
+
+
+def delete_document_by_external_id(user_id, source, external_id, client=None):
+    """Delete all chunks matching a synced external document ID."""
+    db = client or supabase
+    response = (
+        db.table("document_chunks")
+        .delete()
+        .eq("user_id", user_id)
+        .eq("source", source)
+        .eq("external_id", external_id)
+        .execute()
+    )
+    return len(response.data or [])
+
+
+def get_spacie_connection(user_id, client=None):
+    """Fetch the user's Spacie connection record or None."""
+    db = client or supabase
+    response = (
+        db.table("spacie_connections")
+        .select("user_id, spacie_base_url, token_encrypted, spacie_email, last_synced_at, created_at")
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    rows = response.data or []
+    return rows[0] if rows else None
+
+
+def upsert_spacie_connection(user_id, spacie_base_url, token_encrypted, spacie_email=None, client=None):
+    """Insert or update a user's encrypted Spacie connection."""
+    db = client or supabase
+    record = {
+        "user_id": user_id,
+        "spacie_base_url": spacie_base_url,
+        "token_encrypted": token_encrypted,
+        "spacie_email": spacie_email,
+    }
+    response = db.table("spacie_connections").upsert(record, on_conflict="user_id").execute()
+    rows = response.data or []
+    return rows[0] if rows else record
+
+
+def update_spacie_last_synced(user_id, client=None):
+    """Update last_synced_at on the user's Spacie connection and return timestamp."""
+    db = client or supabase
+    now_iso = datetime.now(timezone.utc).isoformat()
+    (
+        db.table("spacie_connections")
+        .update({"last_synced_at": now_iso})
+        .eq("user_id", user_id)
+        .execute()
+    )
+    return now_iso
+
+
+def delete_spacie_connection(user_id, client=None):
+    """Delete the user's stored Spacie connection."""
+    db = client or supabase
+    response = (
+        db.table("spacie_connections")
+        .delete()
+        .eq("user_id", user_id)
+        .execute()
+    )
+    return len(response.data or []) > 0
 
 
 def list_chats(user_id, client=None):

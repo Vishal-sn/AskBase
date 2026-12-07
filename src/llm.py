@@ -7,7 +7,8 @@ DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 SYSTEM_PROMPT = (
     "You are a helpful document assistant. Answer the user's question using ONLY "
-    "the provided document excerpts. Cite sources inline as [document_name, p. X]. "
+    "the provided document excerpts. Cite sources inline using the document label "
+    "and page shown in brackets (e.g. [document_name, p. X] or [document_name - Tab, p. X]). "
     "If the provided excerpts do not contain enough information to answer the "
     "question, clearly state that you don't have enough information in the indexed documents."
 )

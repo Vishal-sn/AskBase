@@ -10,6 +10,7 @@ import {
   Database,
   FileText,
   Lightbulb,
+  Link2,
   LogOut,
   Menu,
   MessageSquare,
@@ -21,12 +22,13 @@ import {
   SquarePen,
   Sun,
   Trash2,
+  Unlink,
   UploadCloud,
   X,
 } from "lucide-react";
 import { apiUrl, getSupabaseClient } from "./supabaseClient";
 
-const APP_VERSION = "v2.1";
+const APP_VERSION = "v2.2";
 const SUPPORTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
 const ACCEPT_FILE_TYPES =
   ".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown";
@@ -118,6 +120,19 @@ export default function App() {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
+
+  const [spacieStatus, setSpacieStatus] = useState({
+    connected: false,
+    spacie_base_url: "",
+    spacie_email: null,
+    last_synced_at: null,
+    default_base_url: "",
+  });
+  const [spacieFormOpen, setSpacieFormOpen] = useState(false);
+  const [spacieUrlInput, setSpacieUrlInput] = useState("");
+  const [spacieTokenInput, setSpacieTokenInput] = useState("");
+  const [spacieBusy, setSpacieBusy] = useState(false);
+  const [spacieBanner, setSpacieBanner] = useState(null);
 
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
@@ -220,6 +235,23 @@ export default function App() {
     }
   }, [session?.access_token, authHeaders]);
 
+  const fetchSpacieStatus = useCallback(async () => {
+    if (!session?.access_token) return;
+    try {
+      const res = await fetch(apiUrl("/api/integrations/spacie"), {
+        headers: authHeaders(),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSpacieStatus(data);
+      if (data.default_base_url) {
+        setSpacieUrlInput((prev) => prev || data.default_base_url);
+      }
+    } catch {
+      // Ignore transient status fetch failures
+    }
+  }, [session?.access_token, authHeaders]);
+
   useEffect(() => {
     if (session?.access_token) {
       const uid = session.user?.id;
@@ -233,9 +265,19 @@ export default function App() {
       setCustomName(metaName || stored);
       fetchDocuments();
       fetchChats();
+      fetchSpacieStatus();
     } else {
       setCustomName("");
       setEditingName(false);
+      setSpacieStatus({
+        connected: false,
+        spacie_base_url: "",
+        spacie_email: null,
+        last_synced_at: null,
+        default_base_url: "",
+      });
+      setSpacieFormOpen(false);
+      setSpacieBanner(null);
       setDocuments([]);
       setChats([]);
       setActiveChatId(null);
@@ -244,7 +286,14 @@ export default function App() {
       setUploadBanner(null);
       setExpandedSource({});
     }
-  }, [session?.access_token, session?.user?.id, session?.user?.user_metadata?.display_name, fetchDocuments, fetchChats]);
+  }, [
+    session?.access_token,
+    session?.user?.id,
+    session?.user?.user_metadata?.display_name,
+    fetchDocuments,
+    fetchChats,
+    fetchSpacieStatus,
+  ]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -275,6 +324,91 @@ export default function App() {
     } catch (err) {
       setAuthError(err.message);
       setAuthLoading(false);
+    }
+  }
+
+  async function handleConnectSpacie(e) {
+    e.preventDefault();
+    if (spacieBusy) return;
+    setSpacieBusy(true);
+    setSpacieBanner(null);
+    try {
+      const res = await fetch(apiUrl("/api/integrations/spacie/connect"), {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          spacie_base_url: spacieUrlInput.trim(),
+          token: spacieTokenInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to connect Spacie.");
+
+      setSpacieStatus((prev) => ({ ...prev, ...data }));
+      setSpacieTokenInput("");
+      setSpacieFormOpen(false);
+      const imported = data.sync?.importedCount ?? 0;
+      const total = data.sync?.totalRemote ?? 0;
+      setSpacieBanner({
+        type: "success",
+        text: `Connected! Synced ${imported} new of ${total} Spacie PDF${total === 1 ? "" : "s"}.`,
+      });
+      await fetchDocuments();
+    } catch (err) {
+      setSpacieBanner({ type: "error", text: err.message });
+    } finally {
+      setSpacieBusy(false);
+    }
+  }
+
+  async function handleSyncSpacie() {
+    if (spacieBusy) return;
+    setSpacieBusy(true);
+    setSpacieBanner(null);
+    try {
+      const res = await fetch(apiUrl("/api/integrations/spacie/sync"), {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Spacie sync failed.");
+
+      setSpacieStatus((prev) => ({ ...prev, ...data }));
+      const imported = data.sync?.importedCount ?? 0;
+      const removed = data.sync?.removedCount ?? 0;
+      setSpacieBanner({
+        type: "success",
+        text: `Synced Spacie: ${imported} added, ${removed} removed.`,
+      });
+      await fetchDocuments();
+    } catch (err) {
+      setSpacieBanner({ type: "error", text: err.message });
+    } finally {
+      setSpacieBusy(false);
+    }
+  }
+
+  async function handleDisconnectSpacie() {
+    if (spacieBusy) return;
+    setSpacieBusy(true);
+    setSpacieBanner(null);
+    try {
+      const res = await fetch(apiUrl("/api/integrations/spacie"), {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to disconnect Spacie.");
+      setSpacieStatus((prev) => ({
+        ...prev,
+        connected: false,
+        spacie_email: null,
+        last_synced_at: null,
+      }));
+      setSpacieBanner({ type: "success", text: "Disconnected from Spacie." });
+    } catch (err) {
+      setSpacieBanner({ type: "error", text: err.message });
+    } finally {
+      setSpacieBusy(false);
     }
   }
 
@@ -975,6 +1109,11 @@ export default function App() {
                       </div>
                       <div className="doc-meta">
                         {doc.pages}p • {doc.chunks} chunks
+                        {doc.source === "spacie" && (
+                          <span className="spacie-tag">
+                            Spacie{doc.source_tab_name ? ` • ${doc.source_tab_name}` : ""}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1012,6 +1151,111 @@ export default function App() {
               ))}
             </ul>
           )}
+        </section>
+
+        <section className="side-section">
+          <div className="side-section-head">
+            <span className="side-label">Spacie Connector</span>
+          </div>
+
+          <div className="spacie-card">
+            {spacieStatus.connected ? (
+              <>
+                <div className="spacie-status-row">
+                  <span className="spacie-dot" />
+                  <span className="spacie-email" title={spacieStatus.spacie_email || "Connected"}>
+                    Connected{spacieStatus.spacie_email ? ` (${spacieStatus.spacie_email})` : ""}
+                  </span>
+                </div>
+                {spacieStatus.last_synced_at && (
+                  <div className="doc-meta">
+                    Synced {new Date(spacieStatus.last_synced_at).toLocaleString()}
+                  </div>
+                )}
+                <div className="duplicate-actions">
+                  <button
+                    type="button"
+                    className="mini-btn primary"
+                    disabled={spacieBusy}
+                    onClick={handleSyncSpacie}
+                  >
+                    {spacieBusy ? "Syncing..." : "Sync Now"}
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    disabled={spacieBusy}
+                    onClick={handleDisconnectSpacie}
+                  >
+                    <Unlink size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />
+                    Disconnect
+                  </button>
+                </div>
+              </>
+            ) : spacieFormOpen ? (
+              <form className="spacie-form" onSubmit={handleConnectSpacie}>
+                <input
+                  type="url"
+                  className="spacie-input"
+                  placeholder="https://your-spacie-app.vercel.app"
+                  value={spacieUrlInput}
+                  onChange={(e) => setSpacieUrlInput(e.target.value)}
+                  required
+                />
+                <input
+                  type="password"
+                  className="spacie-input"
+                  placeholder="spacie_pat_..."
+                  value={spacieTokenInput}
+                  onChange={(e) => setSpacieTokenInput(e.target.value)}
+                  required
+                />
+                <div className="doc-meta">
+                  Spacie → Account → MCP Server → Personal Access Token
+                </div>
+                <div className="duplicate-actions">
+                  <button
+                    type="submit"
+                    className="mini-btn primary"
+                    disabled={spacieBusy || !spacieUrlInput.trim() || !spacieTokenInput.trim()}
+                  >
+                    {spacieBusy ? "Connecting..." : "Connect & Sync"}
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    disabled={spacieBusy}
+                    onClick={() => {
+                      setSpacieFormOpen(false);
+                      setSpacieBanner(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="spacie-connect-btn"
+                onClick={() => setSpacieFormOpen(true)}
+              >
+                <Link2 size={14} />
+                Connect Spacie
+              </button>
+            )}
+
+            {spacieBanner && (
+              <div className={`banner ${spacieBanner.type}`}>
+                {spacieBanner.type === "success" ? (
+                  <CheckCircle2 size={14} />
+                ) : (
+                  <AlertCircle size={14} />
+                )}
+                <span>{spacieBanner.text}</span>
+              </div>
+            )}
+          </div>
         </section>
 
         <div className="sidebar-footer">
@@ -1220,7 +1464,8 @@ export default function App() {
                             <div key={sIdx} className="source-card">
                               <div className="source-head">
                                 <span>
-                                  [{sIdx + 1}] {src.document_name || "unknown"} — Page{" "}
+                                  [{sIdx + 1}] {src.document_name || "unknown"}
+                                  {src.source_tab_name ? ` — ${src.source_tab_name}` : ""} — Page{" "}
                                   {src.page_number ?? "?"}
                                 </span>
                                 {typeof src.similarity === "number" && (

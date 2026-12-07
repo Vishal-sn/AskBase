@@ -28,6 +28,8 @@ def answer_question(question, match_count=5, min_similarity=None, model=None, db
             "page_number": chunk.get("page_number"),
             "similarity": chunk.get("similarity"),
             "content": chunk.get("content"),
+            "source": chunk.get("source") or "upload",
+            "source_tab_name": chunk.get("source_tab_name"),
         }
         for chunk in chunks
     ]

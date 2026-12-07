@@ -5,7 +5,16 @@ from src.embedding import generate_embeddings
 from src.supabase_client import delete_document, store_chunks
 
 
-def _ingest_pages(pages, document_name, user_id=None, db_client=None, replace=False):
+def _ingest_pages(
+    pages,
+    document_name,
+    user_id=None,
+    db_client=None,
+    replace=False,
+    source="upload",
+    external_id=None,
+    source_tab_name=None,
+):
     all_chunks = []
 
     print("Splitting document into chunks...")
@@ -45,6 +54,9 @@ def _ingest_pages(pages, document_name, user_id=None, db_client=None, replace=Fa
         document_name,
         user_id=user_id,
         client=db_client,
+        source=source,
+        external_id=external_id,
+        source_tab_name=source_tab_name,
     )
 
     print("Document successfully stored in Supabase!")
@@ -62,7 +74,16 @@ def ingest_document(pdf_path, user_id=None, db_client=None):
     return _ingest_pages(pages, document_name, user_id=user_id, db_client=db_client)
 
 
-def ingest_file_bytes(document_name, data, user_id=None, db_client=None, replace=False):
+def ingest_file_bytes(
+    document_name,
+    data,
+    user_id=None,
+    db_client=None,
+    replace=False,
+    source="upload",
+    external_id=None,
+    source_tab_name=None,
+):
     """Ingest document bytes (PDF, DOCX, TXT, MD) directly in memory."""
     safe_name = Path(document_name).name
     print(f"\nReading {safe_name} from memory...")
@@ -73,6 +94,9 @@ def ingest_file_bytes(document_name, data, user_id=None, db_client=None, replace
         user_id=user_id,
         db_client=db_client,
         replace=replace,
+        source=source,
+        external_id=external_id,
+        source_tab_name=source_tab_name,
     )
 
 
