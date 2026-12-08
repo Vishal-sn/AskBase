@@ -12,9 +12,10 @@ FALLBACK_MODELS = (
 FALLBACK_STATUS_CODES = {404, 408, 429, 500, 503}
 
 SYSTEM_PROMPT = (
-    "You are a helpful document assistant. Answer the user's question using ONLY "
-    "the provided document excerpts. Cite sources inline using the document label "
-    "and page shown in brackets (e.g. [document_name, p. X] or [document_name - Tab, p. X]). "
+    "You are a helpful document assistant. Answer the user's question clearly and directly "
+    "using ONLY the provided document excerpts. Do not include inline source citations, "
+    "filenames, page numbers, or bracketed references like [document_name, p. X] in your "
+    "response, as sources are shown separately below the answer. "
     "If the provided excerpts do not contain enough information to answer the "
     "question, clearly state that you don't have enough information in the indexed documents."
 )
