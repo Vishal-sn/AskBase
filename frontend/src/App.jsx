@@ -33,9 +33,40 @@ import {
 import { apiUrl, getSupabaseClient } from "./supabaseClient";
 
 const APP_VERSION = "v2.2";
-const SUPPORTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
+const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".bmp"];
+const SUPPORTED_EXTENSIONS = [
+  ".pdf",
+  ".docx",
+  ".txt",
+  ".md",
+  ".csv",
+  ".json",
+  ".html",
+  ".htm",
+  ...IMAGE_EXTENSIONS,
+];
 const ACCEPT_FILE_TYPES =
-  ".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown";
+  ".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.png,.jpg,.jpeg,.webp,.bmp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/csv,application/json,text/html,image/png,image/jpeg,image/webp,image/bmp";
+
+const isImageFile = (filename) =>
+  IMAGE_EXTENSIONS.some((ext) => (filename || "").toLowerCase().endsWith(ext));
+
+async function extractImageText(file, onProgress) {
+  const { createWorker } = await import("tesseract.js");
+  const worker = await createWorker("eng", 1, {
+    logger: (msg) => {
+      if (msg.status === "recognizing text" && typeof msg.progress === "number" && onProgress) {
+        onProgress(Math.round(msg.progress * 100));
+      }
+    },
+  });
+  try {
+    const result = await worker.recognize(file);
+    return (result?.data?.text || "").trim();
+  } finally {
+    await worker.terminate();
+  }
+}
 
 const STARTER_CARDS = [
   {
@@ -585,7 +616,7 @@ export default function App() {
     if (invalidCount > 0) {
       setUploadBanner({
         type: "error",
-        text: "Unsupported file type. Use PDF, DOCX, TXT, or MD.",
+        text: "Unsupported file type. Use PDF, DOCX, TXT, MD, CSV, JSON, HTML, or PNG/JPG/WEBP/BMP.",
       });
     } else {
       setUploadBanner(null);
@@ -643,9 +674,22 @@ export default function App() {
           continue;
         }
 
-        setUploadStatus(`Uploading ${i + 1}/${files.length}...`);
         const formData = new FormData();
-        formData.append("file", file);
+        if (isImageFile(file.name)) {
+          setUploadStatus(`OCR ${i + 1}/${files.length}...`);
+          const ocrText = await extractImageText(file, (pct) => {
+            setUploadStatus(`OCR ${i + 1}/${files.length} (${pct}%)...`);
+          });
+          if (!ocrText) {
+            throw new Error(`No readable text found in ${file.name}.`);
+          }
+          formData.append("file", new Blob([ocrText], { type: "text/plain" }), file.name);
+          formData.append("ocr_text", "1");
+        } else {
+          formData.append("file", file);
+        }
+
+        setUploadStatus(`Uploading ${i + 1}/${files.length}...`);
 
         const query = resolution ? `?on_duplicate=${resolution}` : "";
         const res = await fetch(apiUrl(`/api/upload${query}`), {
@@ -1069,7 +1113,7 @@ export default function App() {
             />
             <UploadCloud size={20} className="dropzone-icon" />
             <div className="dropzone-title">Drop files or click</div>
-            <div className="dropzone-sub">PDF, DOCX, TXT, MD</div>
+            <div className="dropzone-sub">PDF, DOCX, TXT, CSV, JSON, HTML &amp; Images (OCR)</div>
           </label>
 
           {queuedFiles.length > 0 && (
@@ -1541,7 +1585,7 @@ export default function App() {
                 type="button"
                 className="icon-btn"
                 onClick={() => fileInputRef.current?.click()}
-                title="Attach document (PDF, DOCX, TXT, MD)"
+                title="Attach file (PDF, DOCX, TXT, CSV, JSON, HTML, Images OCR)"
                 aria-label="Attach document"
               >
                 <Plus size={19} />

@@ -1,5 +1,5 @@
 from pathlib import Path
-from src.document_loader import load_document_bytes, load_pdf
+from src.document_loader import load_document_bytes, load_pdf, load_text_bytes
 from src.chunker import chunk_text
 from src.embedding import generate_embeddings
 from src.supabase_client import delete_document, store_chunks
@@ -97,6 +97,25 @@ def ingest_file_bytes(
         source=source,
         external_id=external_id,
         source_tab_name=source_tab_name,
+    )
+
+
+def ingest_text_bytes(
+    document_name,
+    data,
+    user_id=None,
+    db_client=None,
+    replace=False,
+):
+    """Ingest pre-extracted UTF-8 text bytes (e.g. from browser OCR) under document_name."""
+    safe_name = Path(document_name).name
+    pages = load_text_bytes(data)
+    return _ingest_pages(
+        pages,
+        safe_name,
+        user_id=user_id,
+        db_client=db_client,
+        replace=replace,
     )
 
 

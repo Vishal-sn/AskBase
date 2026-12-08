@@ -7,8 +7,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from src.document_loader import SUPPORTED_EXTENSIONS
-from src.ingest import ingest_file_bytes
+from src.document_loader import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS
+from src.ingest import ingest_file_bytes, ingest_text_bytes
 from src.llm import extract_gemini_status_code
 from src.qa import answer_question
 from src.spacie_connector import (
@@ -40,12 +40,13 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST_DIR = ROOT_DIR / "frontend" / "dist"
 
 
-def validate_uploaded_file(filename, data):
+def validate_uploaded_file(filename, data, is_ocr=False):
     """Validate uploaded document bytes and return a sanitized basename."""
     safe_name = Path(filename or "").name
     ext = Path(safe_name).suffix.lower()
-    if not safe_name or ext not in SUPPORTED_EXTENSIONS:
-        supported = ", ".join(SUPPORTED_EXTENSIONS)
+    allowed = SUPPORTED_EXTENSIONS + IMAGE_EXTENSIONS if is_ocr else SUPPORTED_EXTENSIONS
+    if not safe_name or ext not in allowed:
+        supported = ", ".join(allowed)
         raise ValueError(f"Unsupported file type. Supported formats: {supported}.")
     if not data:
         raise ValueError("Uploaded file is empty.")
@@ -125,8 +126,9 @@ async def upload_pdf(request):
         data = await uploaded.read()
     finally:
         await uploaded.close()
+    is_ocr = isinstance(form.get("ocr_text"), str) and form.get("ocr_text").strip() == "1"
     try:
-        safe_name = validate_uploaded_file(uploaded.filename, data)
+        safe_name = validate_uploaded_file(uploaded.filename, data, is_ocr=is_ocr)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
 
@@ -154,8 +156,9 @@ async def upload_pdf(request):
                     status_code=409,
                 )
 
+        ingest_fn = ingest_text_bytes if is_ocr else ingest_file_bytes
         summary = await run_in_threadpool(
-            ingest_file_bytes,
+            ingest_fn,
             safe_name,
             data,
             user["id"],

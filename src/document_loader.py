@@ -1,10 +1,38 @@
+from html.parser import HTMLParser
 import io
+import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import zipfile
 from pypdf import PdfReader
 
 WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+
+
+class _HTMLTextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self._chunks = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() in {"script", "style", "noscript"}:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag.lower() in {"script", "style", "noscript"} and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif tag.lower() in {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4"}:
+            self._chunks.append("\n")
+
+    def handle_data(self, data):
+        if self._skip_depth == 0 and data:
+            self._chunks.append(data)
+
+    def get_text(self):
+        lines = [line.strip() for line in "".join(self._chunks).splitlines()]
+        return "\n".join(line for line in lines if line)
 
 
 def load_pdf(pdf_source):
@@ -30,12 +58,32 @@ def load_pdf_bytes(data):
 
 
 def load_text_bytes(data):
-    """Extract text from plain text or markdown bytes."""
+    """Extract text from plain text, markdown, or CSV bytes."""
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("latin-1")
     return [{"page_number": 1, "text": text}]
+
+
+def load_json_bytes(data):
+    """Extract readable text from JSON bytes."""
+    raw = load_text_bytes(data)[0]["text"]
+    try:
+        parsed = json.loads(raw)
+        formatted = json.dumps(parsed, indent=2, ensure_ascii=False)
+    except Exception:
+        formatted = raw
+    return [{"page_number": 1, "text": formatted}]
+
+
+def load_html_bytes(data):
+    """Extract visible text from HTML bytes using Python's HTMLParser."""
+    raw = load_text_bytes(data)[0]["text"]
+    parser = _HTMLTextExtractor()
+    parser.feed(raw)
+    parser.close()
+    return [{"page_number": 1, "text": parser.get_text()}]
 
 
 def load_docx_bytes(data):
@@ -71,6 +119,10 @@ BYTE_LOADERS = {
     ".docx": load_docx_bytes,
     ".txt": load_text_bytes,
     ".md": load_text_bytes,
+    ".csv": load_text_bytes,
+    ".json": load_json_bytes,
+    ".html": load_html_bytes,
+    ".htm": load_html_bytes,
 }
 SUPPORTED_EXTENSIONS = tuple(BYTE_LOADERS.keys())
 

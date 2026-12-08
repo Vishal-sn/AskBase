@@ -85,6 +85,10 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api.validate_uploaded_file("notes.txt", b"hello"), "notes.txt")
         self.assertEqual(api.validate_uploaded_file("readme.md", b"# title"), "readme.md")
         self.assertEqual(api.validate_uploaded_file("spec.docx", b"PK"), "spec.docx")
+        self.assertEqual(api.validate_uploaded_file("data.csv", b"a,b\n1,2"), "data.csv")
+        self.assertEqual(api.validate_uploaded_file("cfg.json", b'{"a":1}'), "cfg.json")
+        self.assertEqual(api.validate_uploaded_file("page.html", b"<p>hi</p>"), "page.html")
+        self.assertEqual(api.validate_uploaded_file("receipt.png", b"OCR text", is_ocr=True), "receipt.png")
         with self.assertRaises(ValueError):
             api.validate_uploaded_file("image.png", b"png")
         with self.assertRaises(ValueError):
@@ -93,8 +97,16 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
     def test_load_document_bytes_extracts_txt_md_and_docx(self):
         txt_pages = document_loader.load_document_bytes("notes.txt", b"Hello AskBase")
         md_pages = document_loader.load_document_bytes("doc.md", b"# Heading\nBody")
+        csv_pages = document_loader.load_document_bytes("items.csv", b"name,qty\npen,2")
+        json_pages = document_loader.load_document_bytes("data.json", b'{"status":"ok"}')
+        html_pages = document_loader.load_document_bytes(
+            "page.html", b"<html><style>body{}</style><body><h1>Title</h1><p>Hello</p></body></html>"
+        )
         self.assertEqual(txt_pages, [{"page_number": 1, "text": "Hello AskBase"}])
         self.assertEqual(md_pages, [{"page_number": 1, "text": "# Heading\nBody"}])
+        self.assertEqual(csv_pages, [{"page_number": 1, "text": "name,qty\npen,2"}])
+        self.assertIn('"status": "ok"', json_pages[0]["text"])
+        self.assertEqual(html_pages, [{"page_number": 1, "text": "Title\nHello"}])
 
         buf = io.BytesIO()
         xml = (
@@ -187,6 +199,28 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(skipped.json()["skipped"])
         self.assertEqual(replaced.status_code, 200)
         mock_replace.assert_called_once_with("guide.pdf", b"%PDF-1.4 test", "user-123", FAKE_DB, True)
+
+        with patch.object(api, "get_user_from_token", return_value=FAKE_USER), patch.object(
+            api, "get_scoped_client", return_value=FAKE_DB
+        ), patch.object(
+            api, "document_exists", return_value=False
+        ), patch.object(
+            api,
+            "ingest_text_bytes",
+            return_value={"document_name": "receipt.png", "pages": 1, "chunks": 2},
+        ) as mock_ocr_ingest:
+            transport = httpx.ASGITransport(app=api.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                ocr_resp = await client.post(
+                    "/api/upload",
+                    headers={"Authorization": "Bearer valid-token"},
+                    data={"ocr_text": "1"},
+                    files={"file": ("receipt.png", b"Total: $24.50", "text/plain")},
+                )
+
+        self.assertEqual(ocr_resp.status_code, 200)
+        self.assertEqual(ocr_resp.json()["document_name"], "receipt.png")
+        mock_ocr_ingest.assert_called_once_with("receipt.png", b"Total: $24.50", "user-123", FAKE_DB, False)
 
     async def test_ask_creates_chat_and_persists_exchange(self):
         mock_result = {
