@@ -6,9 +6,12 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Database,
+  ExternalLink,
   FileText,
+  Info,
   Lightbulb,
   Link2,
   LogOut,
@@ -58,6 +61,24 @@ function AskBaseLogo({ size = 24, className = "" }) {
       height={size}
       className={`brand-logo ${className}`.trim()}
     />
+  );
+}
+
+function SpacieLogo({ size = 30 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="spacie-logo-grad" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#6366f1" />
+          <stop offset="100%" stopColor="#0ea5e9" />
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#spacie-logo-grad)" />
+      <rect x="8" y="9" width="9" height="8" rx="2.2" fill="rgba(255,255,255,0.92)" />
+      <rect x="19" y="9" width="9" height="12" rx="2.2" fill="rgba(255,255,255,0.75)" />
+      <rect x="8" y="19" width="9" height="8" rx="2.2" fill="rgba(255,255,255,0.75)" />
+      <circle cx="23.5" cy="25" r="2.6" fill="rgba(255,255,255,0.95)" />
+    </svg>
   );
 }
 
@@ -134,7 +155,9 @@ export default function App() {
   const [spacieTokenInput, setSpacieTokenInput] = useState("");
   const [spacieBusy, setSpacieBusy] = useState(false);
   const [spacieBanner, setSpacieBanner] = useState(null);
+  const [spacieInfoOpen, setSpacieInfoOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [kbOpen, setKbOpen] = useState(false);
 
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
@@ -1110,7 +1133,18 @@ export default function App() {
 
         <section className="side-section">
           <div className="side-section-head">
-            <span className="side-label">Knowledge Base ({documents.length})</span>
+            <button
+              type="button"
+              className="kb-toggle"
+              onClick={() => setKbOpen((prev) => !prev)}
+              aria-expanded={kbOpen}
+            >
+              <span className="side-label">Knowledge Base ({documents.length})</span>
+              <ChevronDown
+                size={14}
+                className={`kb-chevron ${kbOpen ? "open" : ""}`}
+              />
+            </button>
             <button
               type="button"
               className="icon-btn"
@@ -1123,63 +1157,65 @@ export default function App() {
             </button>
           </div>
 
-          {documents.length === 0 ? (
-            <div className="empty-docs">
-              {loadingDocs ? "Loading documents..." : "No documents uploaded yet."}
-            </div>
-          ) : (
-            <ul className="doc-list">
-              {documents.map((doc) => (
-                <li key={doc.document_name} className="doc-item">
-                  <div className="doc-main">
-                    <FileText size={14} />
-                    <div className="doc-text">
-                      <div className="doc-name" title={doc.document_name}>
-                        {doc.document_name}
-                      </div>
-                      <div className="doc-meta">
-                        {doc.pages}p • {doc.chunks} chunks
-                        {doc.source === "spacie" && (
-                          <span className="spacie-tag">
-                            Spacie{doc.source_tab_name ? ` • ${doc.source_tab_name}` : ""}
-                          </span>
-                        )}
+          {kbOpen && (
+            documents.length === 0 ? (
+              <div className="empty-docs">
+                {loadingDocs ? "Loading documents..." : "No documents uploaded yet."}
+              </div>
+            ) : (
+              <ul className="doc-list">
+                {documents.map((doc) => (
+                  <li key={doc.document_name} className="doc-item">
+                    <div className="doc-main">
+                      <FileText size={14} />
+                      <div className="doc-text">
+                        <div className="doc-name" title={doc.document_name}>
+                          {doc.document_name}
+                        </div>
+                        <div className="doc-meta">
+                          {doc.pages}p • {doc.chunks} chunks
+                          {doc.source === "spacie" && (
+                            <span className="spacie-tag">
+                              Spacie{doc.source_tab_name ? ` • ${doc.source_tab_name}` : ""}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {confirmDelete === doc.document_name ? (
-                    <div className="confirm-group">
+                    {confirmDelete === doc.document_name ? (
+                      <div className="confirm-group">
+                        <button
+                          type="button"
+                          className="mini-btn danger"
+                          disabled={deletingName === doc.document_name}
+                          onClick={() => handleDeleteDocument(doc.document_name)}
+                        >
+                          {deletingName === doc.document_name ? "..." : "Delete"}
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() => setConfirmDelete(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        className="mini-btn danger"
-                        disabled={deletingName === doc.document_name}
-                        onClick={() => handleDeleteDocument(doc.document_name)}
+                        className="icon-btn danger"
+                        style={{ width: 28, height: 28 }}
+                        title={`Delete ${doc.document_name}`}
+                        onClick={() => setConfirmDelete(doc.document_name)}
                       >
-                        {deletingName === doc.document_name ? "..." : "Delete"}
+                        <Trash2 size={13} />
                       </button>
-                      <button
-                        type="button"
-                        className="mini-btn"
-                        onClick={() => setConfirmDelete(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="icon-btn danger"
-                      style={{ width: 28, height: 28 }}
-                      title={`Delete ${doc.document_name}`}
-                      onClick={() => setConfirmDelete(doc.document_name)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )
           )}
         </section>
 
@@ -1528,14 +1564,67 @@ export default function App() {
 
             <div className="spacie-card">
               <div className="plugin-item-head">
-                <div>
-                  <div className="plugin-item-title">Spacie</div>
-                  <div className="plugin-item-desc">
-                    Sync encrypted PDFs from your Spacie canvas into AskBase.
+                <a
+                  href={
+                    spacieStatus.spacie_base_url ||
+                    spacieStatus.default_base_url ||
+                    "https://spacie.vercel.app"
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="plugin-brand-link"
+                  title="Open Spacie"
+                >
+                  <SpacieLogo size={32} />
+                  <div>
+                    <div className="plugin-item-title">
+                      <span>Spacie</span>
+                      <ExternalLink size={12} />
+                    </div>
+                    <div className="plugin-item-desc">
+                      Sync encrypted PDFs from your Spacie canvas.
+                    </div>
                   </div>
+                </a>
+
+                <div className="plugin-head-actions">
+                  {spacieStatus.connected && <span className="spacie-dot" title="Connected" />}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={() => setSpacieInfoOpen((prev) => !prev)}
+                    title="What is Spacie?"
+                    aria-label="What is Spacie?"
+                    aria-expanded={spacieInfoOpen}
+                  >
+                    <Info size={15} />
+                  </button>
                 </div>
-                {spacieStatus.connected && <span className="spacie-dot" title="Connected" />}
               </div>
+
+              {spacieInfoOpen && (
+                <div className="plugin-info-box">
+                  <div>
+                    <strong>Spacie</strong> is a visual workspace &amp; encrypted PDF organizer.
+                    Connect it once to automatically sync your saved Spacie PDFs into AskBase for
+                    AI Q&amp;A.
+                  </div>
+                  <a
+                    href={
+                      spacieStatus.spacie_base_url ||
+                      spacieStatus.default_base_url ||
+                      "https://spacie.vercel.app"
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="plugin-redirect-link"
+                  >
+                    <span>Open Spacie</span>
+                    <ExternalLink size={12} />
+                  </a>
+                </div>
+              )}
 
               {spacieStatus.connected ? (
                 <>
