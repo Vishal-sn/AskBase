@@ -49,15 +49,15 @@ def decrypt_token(token_encrypted):
 
 
 def resolve_spacie_base_url(raw_url=None):
-    """Validate and normalize the Spacie Connector base URL."""
+    """Validate and normalize the Spacie Connector origin URL (stripping path/hash)."""
     load_env()
-    candidate = (raw_url or os.getenv("SPACIE_BASE_URL") or "").strip().rstrip("/")
+    candidate = (raw_url or os.getenv("SPACIE_BASE_URL") or "").strip()
     if not candidate:
         raise ValueError("Spacie URL is required (or set SPACIE_BASE_URL on the server).")
     parsed = urlparse(candidate)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("Spacie URL must start with http:// or https://.")
-    return candidate
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def fetch_spacie_pdfs(base_url, pat_token, http_client=None):
@@ -82,9 +82,23 @@ def fetch_spacie_pdfs(base_url, pat_token, http_client=None):
     if resp.status_code in {401, 403}:
         raise ValueError("Invalid or revoked Spacie Personal Access Token.")
     if resp.status_code != 200:
-        raise RuntimeError(f"Spacie API returned HTTP {resp.status_code}.")
+        detail = ""
+        try:
+            err_json = resp.json()
+            if isinstance(err_json, dict) and err_json.get("error"):
+                detail = f" ({err_json['error']})"
+        except Exception:
+            text_preview = (resp.text or "").strip().splitlines()[0][:120] if resp.text else ""
+            if text_preview:
+                detail = f" ({text_preview})"
+        raise RuntimeError(f"Spacie API returned HTTP {resp.status_code}{detail}.")
 
-    payload = resp.json()
+    try:
+        payload = resp.json()
+    except Exception as exc:
+        raise ValueError(
+            "Spacie endpoint returned non-JSON (check your Spacie URL and ensure /api/spacie/pdfs is deployed)."
+        ) from exc
     return {
         "user": payload.get("user") or {},
         "pdfs": payload.get("pdfs") or [],

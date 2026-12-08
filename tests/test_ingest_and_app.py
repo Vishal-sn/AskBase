@@ -275,6 +275,10 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         mock_del_chat.assert_called_once_with("chat-1", "user-123", FAKE_DB)
 
     def test_spacie_token_encryption_and_sync(self):
+        self.assertEqual(
+            spacie_connector.resolve_spacie_base_url("https://spacie.vercel.app/#"),
+            "https://spacie.vercel.app",
+        )
         with patch.dict(os.environ, {"SPACIE_TOKEN_SECRET": "super-secret-test-key"}):
             token = "spacie_pat_abcdef123456_deadbeef"
             encrypted = spacie_connector.encrypt_token(token)

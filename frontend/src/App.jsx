@@ -17,6 +17,7 @@ import {
   Moon,
   PanelLeftClose,
   Pencil,
+  Plug,
   Plus,
   RefreshCw,
   SquarePen,
@@ -133,6 +134,7 @@ export default function App() {
   const [spacieTokenInput, setSpacieTokenInput] = useState("");
   const [spacieBusy, setSpacieBusy] = useState(false);
   const [spacieBanner, setSpacieBanner] = useState(null);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
 
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
@@ -298,6 +300,15 @@ export default function App() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, asking]);
+
+  useEffect(() => {
+    if (!pluginsOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setPluginsOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pluginsOpen]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -855,15 +866,34 @@ export default function App() {
           </button>
         </div>
 
-        <button
-          type="button"
-          className="new-chat-btn"
-          disabled={messages.length === 0 && activeChatId === null}
-          onClick={handleNewChat}
-        >
-          <SquarePen size={16} />
-          New chat
-        </button>
+        <nav className="sidebar-nav" aria-label="Workspace actions">
+          <button
+            type="button"
+            className="nav-row"
+            disabled={messages.length === 0 && activeChatId === null}
+            onClick={handleNewChat}
+          >
+            <span className="nav-row-main">
+              <SquarePen size={16} />
+              <span>New chat</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="nav-row"
+            onClick={() => {
+              setPluginsOpen(true);
+              if (isMobileViewport()) setSidebarOpen(false);
+            }}
+          >
+            <span className="nav-row-main">
+              <Plug size={16} />
+              <span>Plugins</span>
+            </span>
+            {spacieStatus.connected && <span className="spacie-dot" title="Spacie connected" />}
+          </button>
+        </nav>
 
         {chats.length > 0 && (
           <section className="side-section">
@@ -1151,111 +1181,6 @@ export default function App() {
               ))}
             </ul>
           )}
-        </section>
-
-        <section className="side-section">
-          <div className="side-section-head">
-            <span className="side-label">Spacie Connector</span>
-          </div>
-
-          <div className="spacie-card">
-            {spacieStatus.connected ? (
-              <>
-                <div className="spacie-status-row">
-                  <span className="spacie-dot" />
-                  <span className="spacie-email" title={spacieStatus.spacie_email || "Connected"}>
-                    Connected{spacieStatus.spacie_email ? ` (${spacieStatus.spacie_email})` : ""}
-                  </span>
-                </div>
-                {spacieStatus.last_synced_at && (
-                  <div className="doc-meta">
-                    Synced {new Date(spacieStatus.last_synced_at).toLocaleString()}
-                  </div>
-                )}
-                <div className="duplicate-actions">
-                  <button
-                    type="button"
-                    className="mini-btn primary"
-                    disabled={spacieBusy}
-                    onClick={handleSyncSpacie}
-                  >
-                    {spacieBusy ? "Syncing..." : "Sync Now"}
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    disabled={spacieBusy}
-                    onClick={handleDisconnectSpacie}
-                  >
-                    <Unlink size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />
-                    Disconnect
-                  </button>
-                </div>
-              </>
-            ) : spacieFormOpen ? (
-              <form className="spacie-form" onSubmit={handleConnectSpacie}>
-                <input
-                  type="url"
-                  className="spacie-input"
-                  placeholder="https://your-spacie-app.vercel.app"
-                  value={spacieUrlInput}
-                  onChange={(e) => setSpacieUrlInput(e.target.value)}
-                  required
-                />
-                <input
-                  type="password"
-                  className="spacie-input"
-                  placeholder="spacie_pat_..."
-                  value={spacieTokenInput}
-                  onChange={(e) => setSpacieTokenInput(e.target.value)}
-                  required
-                />
-                <div className="doc-meta">
-                  Spacie → Account → MCP Server → Personal Access Token
-                </div>
-                <div className="duplicate-actions">
-                  <button
-                    type="submit"
-                    className="mini-btn primary"
-                    disabled={spacieBusy || !spacieUrlInput.trim() || !spacieTokenInput.trim()}
-                  >
-                    {spacieBusy ? "Connecting..." : "Connect & Sync"}
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    disabled={spacieBusy}
-                    onClick={() => {
-                      setSpacieFormOpen(false);
-                      setSpacieBanner(null);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="spacie-connect-btn"
-                onClick={() => setSpacieFormOpen(true)}
-              >
-                <Link2 size={14} />
-                Connect Spacie
-              </button>
-            )}
-
-            {spacieBanner && (
-              <div className={`banner ${spacieBanner.type}`}>
-                {spacieBanner.type === "success" ? (
-                  <CheckCircle2 size={14} />
-                ) : (
-                  <AlertCircle size={14} />
-                )}
-                <span>{spacieBanner.text}</span>
-              </div>
-            )}
-          </div>
         </section>
 
         <div className="sidebar-footer">
@@ -1576,6 +1501,141 @@ export default function App() {
         </div>
       </main>
       <div className="version-badge">{APP_VERSION}</div>
+
+      {pluginsOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setPluginsOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Plugins"
+        >
+          <div className="plugins-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="plugins-modal-header">
+              <h2 className="plugins-modal-title">
+                <Plug size={17} />
+                <span>Plugins</span>
+              </h2>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setPluginsOpen(false)}
+                aria-label="Close plugins"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="spacie-card">
+              <div className="plugin-item-head">
+                <div>
+                  <div className="plugin-item-title">Spacie</div>
+                  <div className="plugin-item-desc">
+                    Sync encrypted PDFs from your Spacie canvas into AskBase.
+                  </div>
+                </div>
+                {spacieStatus.connected && <span className="spacie-dot" title="Connected" />}
+              </div>
+
+              {spacieStatus.connected ? (
+                <>
+                  <div className="spacie-status-row">
+                    <span className="spacie-email" title={spacieStatus.spacie_email || "Connected"}>
+                      Connected{spacieStatus.spacie_email ? ` (${spacieStatus.spacie_email})` : ""}
+                    </span>
+                  </div>
+                  {spacieStatus.last_synced_at && (
+                    <div className="doc-meta">
+                      Synced {new Date(spacieStatus.last_synced_at).toLocaleString()}
+                    </div>
+                  )}
+                  <div className="duplicate-actions">
+                    <button
+                      type="button"
+                      className="mini-btn primary"
+                      disabled={spacieBusy}
+                      onClick={handleSyncSpacie}
+                    >
+                      {spacieBusy ? "Syncing..." : "Sync Now"}
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      disabled={spacieBusy}
+                      onClick={handleDisconnectSpacie}
+                    >
+                      <Unlink size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />
+                      Disconnect
+                    </button>
+                  </div>
+                </>
+              ) : spacieFormOpen ? (
+                <form className="spacie-form" onSubmit={handleConnectSpacie}>
+                  <input
+                    type="url"
+                    className="spacie-input"
+                    placeholder="https://spacie.vercel.app"
+                    value={spacieUrlInput}
+                    onChange={(e) => setSpacieUrlInput(e.target.value)}
+                    required
+                  />
+                  <input
+                    type="password"
+                    className="spacie-input"
+                    placeholder="spacie_pat_..."
+                    value={spacieTokenInput}
+                    onChange={(e) => setSpacieTokenInput(e.target.value)}
+                    required
+                  />
+                  <div className="doc-meta">
+                    Spacie → Account → MCP Server → Personal Access Token
+                  </div>
+                  <div className="duplicate-actions">
+                    <button
+                      type="submit"
+                      className="mini-btn primary"
+                      disabled={spacieBusy || !spacieUrlInput.trim() || !spacieTokenInput.trim()}
+                    >
+                      {spacieBusy ? "Connecting..." : "Connect & Sync"}
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      disabled={spacieBusy}
+                      onClick={() => {
+                        setSpacieFormOpen(false);
+                        setSpacieBanner(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  className="spacie-connect-btn"
+                  onClick={() => setSpacieFormOpen(true)}
+                >
+                  <Link2 size={14} />
+                  Connect Spacie
+                </button>
+              )}
+
+              {spacieBanner && (
+                <div className={`banner ${spacieBanner.type}`}>
+                  {spacieBanner.type === "success" ? (
+                    <CheckCircle2 size={14} />
+                  ) : (
+                    <AlertCircle size={14} />
+                  )}
+                  <span>{spacieBanner.text}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
