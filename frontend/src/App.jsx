@@ -158,6 +158,7 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [copiedIndex, setCopiedIndex] = useState(null);
   const [expandedSource, setExpandedSource] = useState({});
+  const [splashPhase, setSplashPhase] = useState("active");
   const [theme, setTheme] = useState(() => {
     try {
       return localStorage.getItem("askbase-theme") || "dark";
@@ -178,6 +179,19 @@ export default function App() {
       // Ignore storage failures
     }
   }, [theme]);
+
+  useEffect(() => {
+    const fadeTimer = setTimeout(() => {
+      setSplashPhase((prev) => (prev === "done" ? "done" : "fading"));
+    }, 1450);
+    const doneTimer = setTimeout(() => {
+      setSplashPhase("done");
+    }, 1780);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(doneTimer);
+    };
+  }, []);
 
   const authHeaders = useCallback(
     (extra = {}) => ({
@@ -811,21 +825,38 @@ export default function App() {
     </button>
   );
 
-  if (!authReady) {
-    return (
-      <div className="auth-screen">
-        <div className="auth-card">
-          <AskBaseLogo size={54} className="fan-spin" />
-          <h1>AskBase</h1>
-          <p>Loading your workspace...</p>
+  const showSplash = splashPhase !== "done" || !authReady;
+
+  const renderSplash = () =>
+    showSplash ? (
+      <div
+        key="askbase-launch-splash"
+        className={`splash-overlay ${splashPhase === "fading" && authReady ? "fading" : ""}`}
+        onClick={() => {
+          if (authReady) setSplashPhase("done");
+        }}
+        aria-label="AskBase loading"
+      >
+        <div className="splash-lockup">
+          <div className="splash-logo-stage">
+            <AskBaseLogo size={88} className="splash-logo-img" />
+          </div>
+          <div className="splash-wordmark-wrap">
+            <span className="splash-wordmark">AskBase</span>
+          </div>
         </div>
+      </div>
+    ) : null;
+
+  let mainView;
+  if (!authReady) {
+    mainView = (
+      <div className="auth-screen">
         <div className="version-badge">{APP_VERSION}</div>
       </div>
     );
-  }
-
-  if (!session) {
-    return (
+  } else if (!session) {
+    mainView = (
       <div className="auth-screen">
         <div className="auth-theme-toggle">{themeToggleBtn}</div>
         <div className="auth-card">
@@ -853,19 +884,18 @@ export default function App() {
         <div className="version-badge">{APP_VERSION}</div>
       </div>
     );
-  }
+  } else {
+    const user = session.user;
+    const meta = user?.user_metadata || {};
+    const displayName =
+      customName || meta.display_name || meta.full_name || meta.name || user?.email || "User";
+    const firstName = displayName.split(" ")[0];
+    const avatarUrl = meta.avatar_url || meta.picture;
+    const totalChunks = documents.reduce((sum, doc) => sum + (doc.chunks || 0), 0);
 
-  const user = session.user;
-  const meta = user?.user_metadata || {};
-  const displayName =
-    customName || meta.display_name || meta.full_name || meta.name || user?.email || "User";
-  const firstName = displayName.split(" ")[0];
-  const avatarUrl = meta.avatar_url || meta.picture;
-  const totalChunks = documents.reduce((sum, doc) => sum + (doc.chunks || 0), 0);
-
-  return (
-    <div className="app-shell">
-      {sidebarOpen && (
+    mainView = (
+      <div className="app-shell">
+        {sidebarOpen && (
         <div
           className="sidebar-backdrop"
           onClick={() => setSidebarOpen(false)}
@@ -1456,7 +1486,14 @@ export default function App() {
                 <div className="gemini-avatar">
                   <AskBaseLogo size={26} className="fan-spin" />
                 </div>
-                <div className="thinking-text">Searching documents & generating answer...</div>
+                <div className="thinking-text">
+                  Working
+                  <span className="thinking-dots" aria-hidden="true">
+                    <span>.</span>
+                    <span>.</span>
+                    <span>.</span>
+                  </span>
+                </div>
               </div>
             </div>
           )}
@@ -1727,5 +1764,13 @@ export default function App() {
         </div>
       )}
     </div>
+    );
+  }
+
+  return (
+    <>
+      {renderSplash()}
+      {mainView}
+    </>
   );
 }
