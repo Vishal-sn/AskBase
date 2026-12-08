@@ -335,7 +335,9 @@ export default function App() {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+    const nextHeight = Math.min(el.scrollHeight, 150);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 150 ? "auto" : "hidden";
   }, [question]);
 
   async function handleGoogleLogin() {
@@ -875,6 +877,7 @@ export default function App() {
           <div className="brand-wordmark">
             <AskBaseLogo size={26} />
             <span>AskBase</span>
+            <span className="sidebar-version-tag">{APP_VERSION}</span>
           </div>
           <button
             type="button"
@@ -1466,8 +1469,8 @@ export default function App() {
               <div className="composer-queue">
                 {queuedFiles.map((file, idx) => (
                   <span key={`${file.name}-${idx}`} className="composer-file-chip">
-                    <FileText size={12} />
-                    <span>{file.name}</span>
+                    <FileText size={12} style={{ flexShrink: 0 }} />
+                    <span className="composer-file-name" title={file.name}>{file.name}</span>
                     <button
                       type="button"
                       onClick={() => removeQueuedFile(idx)}
@@ -1511,7 +1514,7 @@ export default function App() {
                 ref={textareaRef}
                 rows={1}
                 className="composer-input"
-                placeholder="Ask AskBase about your uploaded documents..."
+                placeholder="Ask about your documents..."
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={handleKeyDown}
@@ -1534,7 +1537,7 @@ export default function App() {
           </div>
         </div>
       </main>
-      <div className="version-badge">{APP_VERSION}</div>
+      <div className="version-badge app-version-badge">{APP_VERSION}</div>
 
       {pluginsOpen && (
         <div
