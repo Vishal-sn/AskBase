@@ -64,21 +64,15 @@ function AskBaseLogo({ size = 24, className = "" }) {
   );
 }
 
-function SpacieLogo({ size = 30 }) {
+function SpacieLogo({ size = 32 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="spacie-logo-grad" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#6366f1" />
-          <stop offset="100%" stopColor="#0ea5e9" />
-        </linearGradient>
-      </defs>
-      <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#spacie-logo-grad)" />
-      <rect x="8" y="9" width="9" height="8" rx="2.2" fill="rgba(255,255,255,0.92)" />
-      <rect x="19" y="9" width="9" height="12" rx="2.2" fill="rgba(255,255,255,0.75)" />
-      <rect x="8" y="19" width="9" height="8" rx="2.2" fill="rgba(255,255,255,0.75)" />
-      <circle cx="23.5" cy="25" r="2.6" fill="rgba(255,255,255,0.95)" />
-    </svg>
+    <img
+      src="/spacie.png"
+      alt="Spacie"
+      width={size}
+      height={size}
+      className="spacie-logo-img"
+    />
   );
 }
 

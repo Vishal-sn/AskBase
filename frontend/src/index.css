@@ -269,6 +269,14 @@ body,
   color: var(--blue);
 }
 
+.spacie-logo-img {
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+  border: 1px solid var(--border);
+}
+
 .plugin-head-actions {
   display: inline-flex;
   align-items: center;
