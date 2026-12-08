@@ -168,6 +168,10 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute("content", theme === "light" ? "#ffffff" : "#131314");
+    }
     try {
       localStorage.setItem("askbase-theme", theme);
     } catch {
