@@ -118,6 +118,36 @@ class TestLLMAndQA(unittest.TestCase):
         self.assertEqual(call_kwargs["config"].temperature, 0.1)
         self.assertEqual(call_kwargs["config"].system_instruction, llm.SYSTEM_PROMPT)
 
+    def test_get_genai_client_disables_default_sdk_retries(self):
+        with patch.object(llm, "load_env"), patch.dict(
+            os.environ, {"GEMINI_API_KEY": "fake-key"}, clear=True
+        ), patch.object(llm.genai, "Client") as mock_ctor:
+            llm.get_genai_client()
+
+        http_options = mock_ctor.call_args.kwargs["http_options"]
+        self.assertEqual(http_options.retry_options.attempts, 1)
+
+    def test_generate_answer_falls_back_on_503_or_429(self):
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = [
+            RuntimeError("503 UNAVAILABLE. high demand"),
+            RuntimeError("429 RESOURCE_EXHAUSTED"),
+            MagicMock(text="Recovered via fallback model."),
+        ]
+
+        answer = llm.generate_answer(
+            "What is the summary?",
+            "[1] (doc.pdf, p. 1)\nSummary text.",
+            client=mock_client,
+        )
+
+        self.assertEqual(answer, "Recovered via fallback model.")
+        called_models = [c.kwargs["model"] for c in mock_client.models.generate_content.call_args_list]
+        self.assertEqual(
+            called_models,
+            [llm.DEFAULT_MODEL, llm.FALLBACK_MODELS[0], llm.FALLBACK_MODELS[1]],
+        )
+
     def test_answer_question_no_chunks_skips_llm(self):
         with patch.object(qa, "retrieve_chunks", return_value=[]), patch.object(
             qa, "generate_answer"

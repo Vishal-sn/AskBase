@@ -9,6 +9,7 @@ from starlette.staticfiles import StaticFiles
 
 from src.document_loader import SUPPORTED_EXTENSIONS
 from src.ingest import ingest_file_bytes
+from src.llm import extract_gemini_status_code
 from src.qa import answer_question
 from src.spacie_connector import (
     decrypt_token,
@@ -289,12 +290,7 @@ async def ask_question(request):
     chat_title = None
 
     try:
-        if chat_id is None:
-            short_title = question[:48] + ("..." if len(question) > 48 else "")
-            created = await run_in_threadpool(create_chat, user["id"], short_title, db_client)
-            chat_id = created["id"]
-            chat_title = created["title"]
-        else:
+        if chat_id is not None:
             existing = await run_in_threadpool(get_chat_with_messages, chat_id, user["id"], db_client)
             if existing is None:
                 return JSONResponse({"error": "Chat not found."}, status_code=404)
@@ -307,6 +303,12 @@ async def ask_question(request):
             db_client=db_client,
         )
 
+        if chat_id is None:
+            short_title = question[:48] + ("..." if len(question) > 48 else "")
+            created = await run_in_threadpool(create_chat, user["id"], short_title, db_client)
+            chat_id = created["id"]
+            chat_title = created["title"]
+
         await run_in_threadpool(
             append_chat_exchange,
             chat_id,
@@ -317,6 +319,17 @@ async def ask_question(request):
             db_client,
         )
     except Exception as exc:
+        code = extract_gemini_status_code(exc)
+        if code == 429:
+            return JSONResponse(
+                {"error": "Gemini free-tier rate limit reached. Please wait a moment and try again."},
+                status_code=429,
+            )
+        if code == 503:
+            return JSONResponse(
+                {"error": "Gemini is temporarily overloaded across fallback models. Please try again in a few seconds."},
+                status_code=503,
+            )
         return JSONResponse({"error": f"Failed to generate answer: {exc}"}, status_code=500)
 
     return JSONResponse(

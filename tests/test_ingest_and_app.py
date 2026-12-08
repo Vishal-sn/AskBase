@@ -231,6 +231,26 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         mock_qa.assert_called_once_with("What is the refund period?", match_count=3, db_client=FAKE_DB)
         mock_append.assert_called_once()
 
+    async def test_ask_returns_503_without_creating_orphan_chat(self):
+        with patch.object(api, "get_user_from_token", return_value=FAKE_USER), patch.object(
+            api, "get_scoped_client", return_value=FAKE_DB
+        ), patch.object(
+            api, "answer_question", side_effect=RuntimeError("503 UNAVAILABLE. high demand")
+        ), patch.object(
+            api, "create_chat"
+        ) as mock_create:
+            transport = httpx.ASGITransport(app=api.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                resp = await client.post(
+                    "/api/ask",
+                    headers={"Authorization": "Bearer valid-token"},
+                    json={"question": "Why did this fail?"},
+                )
+
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn("temporarily overloaded", resp.json()["error"].lower())
+        mock_create.assert_not_called()
+
     async def test_documents_and_chats_endpoints(self):
         docs = [{"document_name": "sample.pdf", "pages": 3, "chunks": 10}]
         chats = [{"id": "chat-1", "title": "First chat"}]
