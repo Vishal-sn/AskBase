@@ -534,6 +534,12 @@ body,
   background: var(--surface-elevated);
 }
 
+.doc-item.deleting {
+  background: rgba(242, 139, 130, 0.09);
+  animation: deletingPulse 0.9s ease-in-out infinite;
+  pointer-events: none;
+}
+
 .doc-main {
   flex: 1;
   display: flex;
@@ -699,6 +705,23 @@ body,
   background: var(--active-tint);
   color: var(--blue);
   font-weight: 500;
+}
+
+.chat-history-item.deleting {
+  background: rgba(242, 139, 130, 0.1);
+  color: var(--error);
+  animation: deletingPulse 0.9s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes deletingPulse {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 
 .chat-history-btn {

@@ -172,6 +172,7 @@ export default function App() {
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const chatEndRef = useRef(null);
+  const deletingChatRef = useRef(new Set());
 
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -194,6 +195,7 @@ export default function App() {
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
   const [loadingChat, setLoadingChat] = useState(false);
+  const [deletingChatIds, setDeletingChatIds] = useState([]);
   const [editingChatId, setEditingChatId] = useState(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [savingTitle, setSavingTitle] = useState(false);
@@ -647,12 +649,18 @@ export default function App() {
 
   async function handleDeleteChat(chatId, e) {
     e.stopPropagation();
+    if (deletingChatRef.current.has(chatId)) return;
+    deletingChatRef.current.add(chatId);
+    setDeletingChatIds((prev) => (prev.includes(chatId) ? prev : [...prev, chatId]));
     try {
       const res = await fetch(apiUrl(`/api/chats/${chatId}`), {
         method: "DELETE",
         headers: authHeaders(),
       });
-      if (!res.ok) throw new Error("Failed to delete chat.");
+      if (!res.ok && res.status !== 404) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Failed to delete chat.");
+      }
       setChats((prev) => prev.filter((c) => c.id !== chatId));
       if (activeChatId === chatId) {
         setActiveChatId(null);
@@ -661,6 +669,9 @@ export default function App() {
       }
     } catch (err) {
       setUploadBanner({ type: "error", text: err.message });
+    } finally {
+      deletingChatRef.current.delete(chatId);
+      setDeletingChatIds((prev) => prev.filter((id) => id !== chatId));
     }
   }
 
@@ -1163,10 +1174,12 @@ export default function App() {
               <span className="side-label">Recent Chats</span>
             </div>
             <ul className="chat-history-list">
-              {chats.map((chat) => (
+              {chats.map((chat) => {
+                const isDeletingChat = deletingChatIds.includes(chat.id);
+                return (
                 <li
                   key={chat.id}
-                  className={`chat-history-item ${activeChatId === chat.id ? "active" : ""}`}
+                  className={`chat-history-item ${activeChatId === chat.id ? "active" : ""} ${isDeletingChat ? "deleting" : ""}`}
                 >
                   {editingChatId === chat.id ? (
                     <>
@@ -1214,38 +1227,49 @@ export default function App() {
                       <button
                         type="button"
                         className="chat-history-btn"
+                        disabled={isDeletingChat}
                         onClick={() => openChat(chat.id)}
-                        title={chat.title}
+                        title={isDeletingChat ? `Deleting ${chat.title}...` : chat.title}
                       >
                         <MessageSquare size={13} style={{ flexShrink: 0 }} />
-                        <span className="chat-history-title">{chat.title}</span>
+                        <span className="chat-history-title">
+                          {isDeletingChat ? `Deleting "${chat.title}"...` : chat.title}
+                        </span>
                       </button>
                       <div className="chat-item-actions">
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          style={{ width: 24, height: 24 }}
-                          onClick={(e) => startRenameChat(chat, e)}
-                          title="Rename chat"
-                          aria-label={`Rename ${chat.title}`}
-                        >
-                          <Pencil size={12} />
-                        </button>
+                        {!isDeletingChat && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ width: 24, height: 24 }}
+                            onClick={(e) => startRenameChat(chat, e)}
+                            title="Rename chat"
+                            aria-label={`Rename ${chat.title}`}
+                          >
+                            <Pencil size={12} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="icon-btn danger"
                           style={{ width: 24, height: 24 }}
+                          disabled={isDeletingChat}
                           onClick={(e) => handleDeleteChat(chat.id, e)}
-                          title="Delete chat"
-                          aria-label={`Delete ${chat.title}`}
+                          title={isDeletingChat ? "Deleting..." : "Delete chat"}
+                          aria-label={isDeletingChat ? `Deleting ${chat.title}` : `Delete ${chat.title}`}
                         >
-                          <Trash2 size={12} />
+                          {isDeletingChat ? (
+                            <RefreshCw size={12} className="spin" />
+                          ) : (
+                            <Trash2 size={12} />
+                          )}
                         </button>
                       </div>
                     </>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
         )}
@@ -1404,7 +1428,10 @@ export default function App() {
             ) : (
               <ul className="doc-list">
                 {documents.map((doc) => (
-                  <li key={doc.document_name} className="doc-item">
+                  <li
+                    key={doc.document_name}
+                    className={`doc-item ${deletingName === doc.document_name ? "deleting" : ""}`}
+                  >
                     <div className="doc-main">
                       <FileText size={14} />
                       <div className="doc-text">
@@ -1430,7 +1457,14 @@ export default function App() {
                           disabled={deletingName === doc.document_name}
                           onClick={() => handleDeleteDocument(doc.document_name)}
                         >
-                          {deletingName === doc.document_name ? "..." : "Delete"}
+                          {deletingName === doc.document_name ? (
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                              <RefreshCw size={10} className="spin" />
+                              Deleting
+                            </span>
+                          ) : (
+                            "Delete"
+                          )}
                         </button>
                         <button
                           type="button"
