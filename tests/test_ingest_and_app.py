@@ -441,10 +441,18 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
                             "tab_name": "Receipts",
                             "download_path": "/api/spacie/pdfs/img-new/file",
                         },
+                        {
+                            "id": "pdf-scanned",
+                            "title": "Aadhaar.pdf",
+                            "mime_type": "application/pdf",
+                            "tab_name": "Tab 1",
+                            "download_path": "/api/spacie/pdfs/pdf-scanned/file",
+                        },
                     ],
                 },
             ),
             MagicMock(status_code=200, content=b"%PDF-1.4 decrypted bytes", headers={"content-type": "application/pdf"}),
+            MagicMock(status_code=200, content=b"%PDF-1.4 scanned image pdf", headers={"content-type": "application/pdf"}),
         ]
 
         with patch.object(
@@ -452,7 +460,7 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         ), patch.object(
             spacie_connector, "delete_document_by_external_id", return_value=3
         ) as mock_del_ext, patch.object(
-            spacie_connector, "ingest_file_bytes", return_value={"chunks": 5}
+            spacie_connector, "ingest_file_bytes", side_effect=[{"chunks": 5}, {"chunks": 0}]
         ) as mock_ingest, patch.object(
             spacie_connector, "update_spacie_last_synced", return_value="2026-12-08T00:00:00Z"
         ):
@@ -464,7 +472,7 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
                 http_client=mock_http,
             )
 
-        self.assertEqual(result["totalRemote"], 3)
+        self.assertEqual(result["totalRemote"], 4)
         self.assertEqual(result["importedCount"], 1)
         self.assertEqual(result["removedCount"], 3)
         self.assertEqual(
@@ -475,11 +483,18 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
                     "title": "Receipt Scan.png",
                     "mime_type": "image/png",
                     "tab_name": "Receipts",
-                }
+                },
+                {
+                    "id": "pdf-scanned",
+                    "title": "Aadhaar.pdf",
+                    "mime_type": "application/pdf",
+                    "tab_name": "Tab 1",
+                    "is_pdf": True,
+                },
             ],
         )
         mock_del_ext.assert_called_once_with("user-123", "spacie", "pdf-deleted", client=FAKE_DB)
-        mock_ingest.assert_called_once_with(
+        mock_ingest.assert_any_call(
             "Architecture-Notes.pdf",
             b"%PDF-1.4 decrypted bytes",
             user_id="user-123",

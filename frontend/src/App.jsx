@@ -69,6 +69,40 @@ async function extractImageText(file, onProgress) {
   }
 }
 
+async function extractScannedPdfText(fileOrBlob, onProgress) {
+  const [pdfjsLib, workerUrlMod, tesseractMod] = await Promise.all([
+    import("pdfjs-dist"),
+    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+    import("tesseract.js"),
+  ]);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrlMod.default;
+  const buffer = await fileOrBlob.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+  const worker = await tesseractMod.createWorker("eng", 1);
+  const pageTexts = [];
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+
+  try {
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
+      if (onProgress) onProgress(pageNum, pdf.numPages);
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 2.0 });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const result = await worker.recognize(canvas);
+      const text = (result?.data?.text || "").trim();
+      if (text) pageTexts.push(text);
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  } finally {
+    await worker.terminate();
+  }
+  return pageTexts.join("\n\n").trim();
+}
+
 const STARTER_CARDS = [
   {
     prompt: "What is this document about?",
@@ -453,7 +487,8 @@ export default function App() {
     let skippedEmpty = 0;
     for (let i = 0; i < pendingImages.length; i += 1) {
       const img = pendingImages[i];
-      setSpacieSyncText(`OCR image ${i + 1}/${pendingImages.length}...`);
+      const isPdf = Boolean(img.is_pdf || img.mime_type === "application/pdf" || (img.title || "").toLowerCase().endsWith(".pdf"));
+      setSpacieSyncText(`Fetching ${i + 1}/${pendingImages.length}...`);
       const fileRes = await fetch(
         apiUrl(`/api/integrations/spacie/files/${encodeURIComponent(img.id)}`),
         { headers: authHeaders() }
@@ -462,15 +497,19 @@ export default function App() {
         skippedEmpty += 1;
         continue;
       }
-      const imgBlob = await fileRes.blob();
-      const ocrText = await extractImageText(imgBlob, (pct) => {
-        setSpacieSyncText(`OCR image ${i + 1}/${pendingImages.length} (${pct}%)...`);
-      });
+      const fileBlob = await fileRes.blob();
+      const ocrText = isPdf
+        ? await extractScannedPdfText(fileBlob, (pageNum, totalPages) => {
+            setSpacieSyncText(`OCR PDF ${i + 1}/${pendingImages.length} (p.${pageNum}/${totalPages})...`);
+          })
+        : await extractImageText(fileBlob, (pct) => {
+            setSpacieSyncText(`OCR image ${i + 1}/${pendingImages.length} (${pct}%)...`);
+          });
       if (!ocrText) {
         skippedEmpty += 1;
         continue;
       }
-      setSpacieSyncText(`Indexing image ${i + 1}/${pendingImages.length}...`);
+      setSpacieSyncText(`Indexing ${i + 1}/${pendingImages.length}...`);
       const formData = new FormData();
       formData.append("file", new Blob([ocrText], { type: "text/plain" }), img.title);
       formData.append("ocr_text", "1");
@@ -750,12 +789,33 @@ export default function App() {
         setUploadStatus(`Uploading ${i + 1}/${files.length}...`);
 
         const query = resolution ? `?on_duplicate=${resolution}` : "";
-        const res = await fetch(apiUrl(`/api/upload${query}`), {
+        let res = await fetch(apiUrl(`/api/upload${query}`), {
           method: "POST",
           headers: authHeaders(),
           body: formData,
         });
-        const data = await res.json();
+        let data = await res.json();
+
+        // Fallback to browser-side OCR if an uploaded PDF has no extractable text layer
+        if (res.status === 422 && !isImageFile(file.name) && file.name.toLowerCase().endsWith(".pdf")) {
+          setUploadStatus(`OCR PDF ${i + 1}/${files.length}...`);
+          const ocrText = await extractScannedPdfText(file, (pageNum, totalPages) => {
+            setUploadStatus(`OCR PDF ${i + 1}/${files.length} (p.${pageNum}/${totalPages})...`);
+          });
+          if (!ocrText) {
+            throw new Error(`No readable text found in ${file.name}.`);
+          }
+          const ocrFormData = new FormData();
+          ocrFormData.append("file", new Blob([ocrText], { type: "text/plain" }), file.name);
+          ocrFormData.append("ocr_text", "1");
+          setUploadStatus(`Uploading ${i + 1}/${files.length}...`);
+          res = await fetch(apiUrl(`/api/upload${query}`), {
+            method: "POST",
+            headers: authHeaders(),
+            body: ocrFormData,
+          });
+          data = await res.json();
+        }
 
         if (res.status === 409 && data.code === "DUPLICATE_DOCUMENT") {
           setSidebarOpen(true);

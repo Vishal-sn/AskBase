@@ -253,6 +253,16 @@ def sync_spacie_pdfs_for_user(
             )
             if summary["chunks"] > 0:
                 imported_count += 1
+            elif Path(title).suffix.lower() == ".pdf" or mime == "application/pdf":
+                pending_images.append(
+                    {
+                        "id": item_id,
+                        "title": title,
+                        "mime_type": "application/pdf",
+                        "tab_name": item.get("tab_name"),
+                        "is_pdf": True,
+                    }
+                )
 
         last_synced_at = update_spacie_last_synced(user_id, client=db_client)
         return {
