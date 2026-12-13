@@ -358,10 +358,17 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
                             "tab_name": "Notes",
                             "download_path": "/api/spacie/pdfs/pdf-existing/file",
                         },
+                        {
+                            "id": "img-new",
+                            "title": "Receipt Scan",
+                            "mime_type": "image/png",
+                            "tab_name": "Receipts",
+                            "download_path": "/api/spacie/pdfs/img-new/file",
+                        },
                     ],
                 },
             ),
-            MagicMock(status_code=200, content=b"%PDF-1.4 decrypted bytes"),
+            MagicMock(status_code=200, content=b"%PDF-1.4 decrypted bytes", headers={"content-type": "application/pdf"}),
         ]
 
         with patch.object(
@@ -381,9 +388,20 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
                 http_client=mock_http,
             )
 
-        self.assertEqual(result["totalRemote"], 2)
+        self.assertEqual(result["totalRemote"], 3)
         self.assertEqual(result["importedCount"], 1)
         self.assertEqual(result["removedCount"], 3)
+        self.assertEqual(
+            result["pendingImages"],
+            [
+                {
+                    "id": "img-new",
+                    "title": "Receipt Scan.png",
+                    "mime_type": "image/png",
+                    "tab_name": "Receipts",
+                }
+            ],
+        )
         mock_del_ext.assert_called_once_with("user-123", "spacie", "pdf-deleted", client=FAKE_DB)
         mock_ingest.assert_called_once_with(
             "Architecture-Notes.pdf",
@@ -439,6 +457,26 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
                 )
                 status_resp = await client.get("/api/integrations/spacie", headers=headers)
                 sync_resp = await client.post("/api/integrations/spacie/sync", headers=headers)
+                with patch.object(
+                    api, "download_spacie_file", return_value=(b"\x89PNG\r\n\x1a\n", "image/png")
+                ) as mock_dl_file:
+                    file_resp = await client.get("/api/integrations/spacie/files/img-new", headers=headers)
+                with patch.object(api, "document_exists", return_value=False), patch.object(
+                    api,
+                    "ingest_text_bytes",
+                    return_value={"document_name": "Receipt Scan.png", "pages": 1, "chunks": 1},
+                ) as mock_ocr_spacie:
+                    ocr_upload_resp = await client.post(
+                        "/api/upload?on_duplicate=replace",
+                        headers=headers,
+                        data={
+                            "ocr_text": "1",
+                            "source": "spacie",
+                            "external_id": "img-new",
+                            "source_tab_name": "Receipts",
+                        },
+                        files={"file": ("Receipt Scan.png", b"Invoice #42", "text/plain")},
+                    )
                 disc_resp = await client.delete("/api/integrations/spacie", headers=headers)
 
         self.assertEqual(conn_resp.status_code, 200)
@@ -448,6 +486,20 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status_resp.json()["spacie_email"], "alice@gmail.com")
         self.assertEqual(sync_resp.status_code, 200)
         self.assertEqual(sync_resp.json()["sync"]["importedCount"], 1)
+        self.assertEqual(file_resp.status_code, 200)
+        self.assertEqual(file_resp.headers.get("content-type"), "image/png")
+        mock_dl_file.assert_called_once_with("https://spacie.example.com", "spacie_pat_abc_123", "img-new")
+        self.assertEqual(ocr_upload_resp.status_code, 200)
+        mock_ocr_spacie.assert_called_once_with(
+            "Receipt Scan.png",
+            b"Invoice #42",
+            "user-123",
+            FAKE_DB,
+            True,
+            "spacie",
+            "img-new",
+            "Receipts",
+        )
         self.assertEqual(disc_resp.status_code, 200)
         self.assertFalse(disc_resp.json()["connected"])
         mock_del_conn.assert_called_once_with("user-123", FAKE_DB)

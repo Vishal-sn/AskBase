@@ -3,7 +3,7 @@ from pathlib import Path
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -13,6 +13,7 @@ from src.llm import extract_gemini_status_code
 from src.qa import answer_question
 from src.spacie_connector import (
     decrypt_token,
+    download_spacie_file,
     encrypt_token,
     fetch_spacie_pdfs,
     resolve_spacie_base_url,
@@ -156,15 +157,36 @@ async def upload_pdf(request):
                     status_code=409,
                 )
 
-        ingest_fn = ingest_text_bytes if is_ocr else ingest_file_bytes
-        summary = await run_in_threadpool(
-            ingest_fn,
-            safe_name,
-            data,
-            user["id"],
-            db_client,
-            on_duplicate == "replace",
-        )
+        source = (form.get("source") if isinstance(form.get("source"), str) else "").strip().lower()
+        external_id = (
+            form.get("external_id") if isinstance(form.get("external_id"), str) else ""
+        ).strip() or None
+        source_tab_name = (
+            form.get("source_tab_name") if isinstance(form.get("source_tab_name"), str) else ""
+        ).strip() or None
+
+        if is_ocr and source == "spacie" and external_id:
+            summary = await run_in_threadpool(
+                ingest_text_bytes,
+                safe_name,
+                data,
+                user["id"],
+                db_client,
+                on_duplicate == "replace",
+                "spacie",
+                external_id,
+                source_tab_name,
+            )
+        else:
+            ingest_fn = ingest_text_bytes if is_ocr else ingest_file_bytes
+            summary = await run_in_threadpool(
+                ingest_fn,
+                safe_name,
+                data,
+                user["id"],
+                db_client,
+                on_duplicate == "replace",
+            )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception as exc:
@@ -456,6 +478,29 @@ async def sync_spacie(request):
     )
 
 
+async def proxy_spacie_file(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    file_id = (request.path_params.get("file_id") or "").strip()
+    try:
+        conn = await run_in_threadpool(get_spacie_connection, user["id"], db_client)
+        if not conn:
+            return JSONResponse({"error": "Spacie is not connected."}, status_code=404)
+        token = decrypt_token(conn.get("token_encrypted"))
+        content, media_type = await run_in_threadpool(
+            download_spacie_file,
+            conn.get("spacie_base_url"),
+            token,
+            file_id,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to fetch Spacie file: {exc}"}, status_code=502)
+    return Response(content=content, media_type=media_type)
+
+
 async def disconnect_spacie(request):
     user, db_client, err = await _require_user(request)
     if err:
@@ -480,6 +525,7 @@ routes = [
     Route("/api/integrations/spacie", get_spacie_status, methods=["GET"]),
     Route("/api/integrations/spacie/connect", connect_spacie, methods=["POST"]),
     Route("/api/integrations/spacie/sync", sync_spacie, methods=["POST"]),
+    Route("/api/integrations/spacie/files/{file_id}", proxy_spacie_file, methods=["GET"]),
     Route("/api/integrations/spacie", disconnect_spacie, methods=["DELETE"]),
     Route("/api/chats", get_chats, methods=["GET"]),
     Route("/api/chats", new_chat, methods=["POST"]),

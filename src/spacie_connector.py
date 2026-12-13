@@ -1,11 +1,13 @@
 import base64
 import hashlib
 import os
+from pathlib import Path
 from urllib.parse import urljoin, urlparse
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
 from src.config import load_env
+from src.document_loader import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS
 from src.ingest import ingest_file_bytes
 from src.supabase_client import (
     delete_document_by_external_id,
@@ -14,6 +16,42 @@ from src.supabase_client import (
 )
 
 REQUEST_TIMEOUT = 30.0
+MIME_TO_EXTENSION = {
+    "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "text/plain": ".txt",
+    "text/markdown": ".md",
+    "text/csv": ".csv",
+    "application/json": ".json",
+    "text/html": ".html",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/bmp": ".bmp",
+}
+ALL_KNOWN_EXTENSIONS = set(SUPPORTED_EXTENSIONS) | set(IMAGE_EXTENSIONS)
+
+
+def _normalize_mime(raw_mime):
+    return (raw_mime or "").split(";")[0].strip().lower()
+
+
+def _resolve_spacie_filename(item, content_type=None):
+    item_id = item.get("id") or "file"
+    raw_title = Path(str(item.get("title") or item_id)).name
+    mime = _normalize_mime(item.get("mime_type") or content_type)
+    ext = Path(raw_title).suffix.lower()
+    if ext not in ALL_KNOWN_EXTENSIONS:
+        inferred = MIME_TO_EXTENSION.get(mime, ".pdf")
+        raw_title = f"{raw_title}{inferred}"
+    return raw_title, mime
+
+
+def _is_image_item(filename, mime):
+    if mime.startswith("image/"):
+        return True
+    return Path(filename).suffix.lower() in IMAGE_EXTENSIONS
 
 
 def _get_fernet():
@@ -60,15 +98,16 @@ def resolve_spacie_base_url(raw_url=None):
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def fetch_spacie_pdfs(base_url, pat_token, http_client=None):
-    """Validate a Spacie PAT token and fetch the user's PDF metadata list."""
+def fetch_spacie_pdfs(base_url, pat_token, http_client=None, include_images=True):
+    """Validate a Spacie PAT token and fetch the user's Spacie file metadata list."""
     clean_url = resolve_spacie_base_url(base_url)
     token = (pat_token or "").strip()
     if not token.startswith("spacie_pat_"):
         raise ValueError("Token must be a Spacie Personal Access Token starting with 'spacie_pat_'.")
 
     headers = {"Authorization": f"Bearer {token}"}
-    list_url = f"{clean_url}/api/spacie/pdfs"
+    suffix = "?include_images=1" if include_images else ""
+    list_url = f"{clean_url}/api/spacie/pdfs{suffix}"
 
     def _do_get(client):
         return client.get(list_url, headers=headers, timeout=REQUEST_TIMEOUT)
@@ -105,6 +144,34 @@ def fetch_spacie_pdfs(base_url, pat_token, http_client=None):
     }
 
 
+def download_spacie_file(base_url, pat_token, file_id, http_client=None):
+    """Fetch a single decrypted file's bytes and MIME type from Spacie."""
+    clean_id = (file_id or "").strip()
+    if not clean_id or "/" in clean_id or "\\" in clean_id or ".." in clean_id:
+        raise ValueError("Invalid Spacie file ID.")
+    clean_url = resolve_spacie_base_url(base_url)
+    token = (pat_token or "").strip()
+    headers = {"Authorization": f"Bearer {token}"}
+    file_url = f"{clean_url}/api/spacie/pdfs/{clean_id}/file"
+
+    def _do_get(client):
+        return client.get(file_url, headers=headers, timeout=REQUEST_TIMEOUT)
+
+    if http_client is not None:
+        resp = _do_get(http_client)
+    else:
+        with httpx.Client() as client:
+            resp = _do_get(client)
+
+    if resp.status_code in {401, 403}:
+        raise ValueError("Invalid or revoked Spacie Personal Access Token.")
+    if resp.status_code != 200 or not resp.content:
+        raise RuntimeError(f"Spacie file download failed (HTTP {resp.status_code}).")
+
+    media_type = _normalize_mime(resp.headers.get("content-type")) or "application/octet-stream"
+    return resp.content, media_type
+
+
 def sync_spacie_pdfs_for_user(
     user_id,
     db_client,
@@ -112,12 +179,12 @@ def sync_spacie_pdfs_for_user(
     pat_token,
     http_client=None,
 ):
-    """Fetch decrypted PDFs from Spacie and ingest new ones into AskBase."""
+    """Fetch decrypted PDFs/docs from Spacie and return any images needing browser OCR."""
     clean_url = resolve_spacie_base_url(base_url)
     headers = {"Authorization": f"Bearer {pat_token.strip()}"}
 
     def _sync(client):
-        listing = fetch_spacie_pdfs(clean_url, pat_token, http_client=client)
+        listing = fetch_spacie_pdfs(clean_url, pat_token, http_client=client, include_images=True)
         pdfs = listing["pdfs"]
 
         existing_ids = get_synced_spacie_ids(user_id, client=db_client)
@@ -134,19 +201,46 @@ def sync_spacie_pdfs_for_user(
                 )
 
         imported_count = 0
-        for pdf in pdfs:
-            pdf_id = pdf.get("id")
-            if not pdf_id or pdf_id in existing_ids:
+        pending_images = []
+        for item in pdfs:
+            item_id = item.get("id")
+            if not item_id or item_id in existing_ids:
                 continue
-            download_path = pdf.get("download_path") or f"/api/spacie/pdfs/{pdf_id}/file"
+
+            prelim_title, prelim_mime = _resolve_spacie_filename(item)
+            if _is_image_item(prelim_title, prelim_mime):
+                pending_images.append(
+                    {
+                        "id": item_id,
+                        "title": prelim_title,
+                        "mime_type": prelim_mime or "image/png",
+                        "tab_name": item.get("tab_name"),
+                    }
+                )
+                continue
+
+            download_path = item.get("download_path") or f"/api/spacie/pdfs/{item_id}/file"
             file_url = urljoin(f"{clean_url}/", download_path.lstrip("/"))
             file_resp = client.get(file_url, headers=headers, timeout=REQUEST_TIMEOUT)
             if file_resp.status_code != 200 or not file_resp.content:
                 continue
 
-            title = pdf.get("title") or f"{pdf_id}.pdf"
-            if not title.lower().endswith(".pdf"):
-                title = f"{title}.pdf"
+            resp_headers = getattr(file_resp, "headers", None)
+            content_type = resp_headers.get("content-type") if hasattr(resp_headers, "get") else None
+            title, mime = _resolve_spacie_filename(item, content_type=content_type)
+            if _is_image_item(title, mime):
+                pending_images.append(
+                    {
+                        "id": item_id,
+                        "title": title,
+                        "mime_type": mime or "image/png",
+                        "tab_name": item.get("tab_name"),
+                    }
+                )
+                continue
+
+            if Path(title).suffix.lower() not in SUPPORTED_EXTENSIONS:
+                continue
 
             summary = ingest_file_bytes(
                 title,
@@ -154,8 +248,8 @@ def sync_spacie_pdfs_for_user(
                 user_id=user_id,
                 db_client=db_client,
                 source="spacie",
-                external_id=pdf_id,
-                source_tab_name=pdf.get("tab_name"),
+                external_id=item_id,
+                source_tab_name=item.get("tab_name"),
             )
             if summary["chunks"] > 0:
                 imported_count += 1
@@ -165,6 +259,7 @@ def sync_spacie_pdfs_for_user(
             "totalRemote": len(pdfs),
             "importedCount": imported_count,
             "removedCount": removed_count,
+            "pendingImages": pending_images,
             "lastSyncedAt": last_synced_at,
             "spacieEmail": listing["user"].get("email"),
         }

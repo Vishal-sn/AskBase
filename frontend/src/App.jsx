@@ -179,6 +179,7 @@ export default function App() {
   const [spacieUrlInput, setSpacieUrlInput] = useState("");
   const [spacieTokenInput, setSpacieTokenInput] = useState("");
   const [spacieBusy, setSpacieBusy] = useState(false);
+  const [spacieSyncText, setSpacieSyncText] = useState("");
   const [spacieBanner, setSpacieBanner] = useState(null);
   const [spacieInfoOpen, setSpacieInfoOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
@@ -426,18 +427,68 @@ export default function App() {
       setSpacieStatus((prev) => ({ ...prev, ...data }));
       setSpacieTokenInput("");
       setSpacieFormOpen(false);
-      const imported = data.sync?.importedCount ?? 0;
+      const pendingImages = data.sync?.pendingImages || [];
+      const { importedImages, skippedEmpty } = await syncPendingSpacieImages(pendingImages);
+      const imported = (data.sync?.importedCount ?? 0) + importedImages;
       const total = data.sync?.totalRemote ?? 0;
+      const skippedNote =
+        skippedEmpty > 0 ? ` (${skippedEmpty} image${skippedEmpty > 1 ? "s" : ""} had no readable text)` : "";
       setSpacieBanner({
         type: "success",
-        text: `Connected! Synced ${imported} new of ${total} Spacie PDF${total === 1 ? "" : "s"}.`,
+        text: `Connected! Synced ${imported} new of ${total} Spacie file${total === 1 ? "" : "s"}${skippedNote}.`,
       });
       await fetchDocuments();
     } catch (err) {
       setSpacieBanner({ type: "error", text: err.message });
     } finally {
+      setSpacieSyncText("");
       setSpacieBusy(false);
     }
+  }
+
+  async function syncPendingSpacieImages(pendingImages = []) {
+    let importedImages = 0;
+    let skippedEmpty = 0;
+    for (let i = 0; i < pendingImages.length; i += 1) {
+      const img = pendingImages[i];
+      setSpacieSyncText(`OCR image ${i + 1}/${pendingImages.length}...`);
+      const fileRes = await fetch(
+        apiUrl(`/api/integrations/spacie/files/${encodeURIComponent(img.id)}`),
+        { headers: authHeaders() }
+      );
+      if (!fileRes.ok) {
+        skippedEmpty += 1;
+        continue;
+      }
+      const imgBlob = await fileRes.blob();
+      const ocrText = await extractImageText(imgBlob, (pct) => {
+        setSpacieSyncText(`OCR image ${i + 1}/${pendingImages.length} (${pct}%)...`);
+      });
+      if (!ocrText) {
+        skippedEmpty += 1;
+        continue;
+      }
+      setSpacieSyncText(`Indexing image ${i + 1}/${pendingImages.length}...`);
+      const formData = new FormData();
+      formData.append("file", new Blob([ocrText], { type: "text/plain" }), img.title);
+      formData.append("ocr_text", "1");
+      formData.append("source", "spacie");
+      formData.append("external_id", img.id);
+      if (img.tab_name) formData.append("source_tab_name", img.tab_name);
+
+      const uploadRes = await fetch(apiUrl("/api/upload?on_duplicate=replace"), {
+        method: "POST",
+        headers: authHeaders(),
+        body: formData,
+      });
+      if (uploadRes.ok) {
+        importedImages += 1;
+      } else {
+        skippedEmpty += 1;
+      }
+    }
+    setSpacieSyncText("");
+    return { importedImages, skippedEmpty };
   }
 
   async function handleSyncSpacie() {
@@ -453,16 +504,21 @@ export default function App() {
       if (!res.ok) throw new Error(data.error || "Spacie sync failed.");
 
       setSpacieStatus((prev) => ({ ...prev, ...data }));
-      const imported = data.sync?.importedCount ?? 0;
+      const pendingImages = data.sync?.pendingImages || [];
+      const { importedImages, skippedEmpty } = await syncPendingSpacieImages(pendingImages);
+      const imported = (data.sync?.importedCount ?? 0) + importedImages;
       const removed = data.sync?.removedCount ?? 0;
+      const skippedNote =
+        skippedEmpty > 0 ? ` (${skippedEmpty} image${skippedEmpty > 1 ? "s" : ""} skipped)` : "";
       setSpacieBanner({
         type: "success",
-        text: `Synced Spacie: ${imported} added, ${removed} removed.`,
+        text: `Synced Spacie: ${imported} added, ${removed} removed${skippedNote}.`,
       });
       await fetchDocuments();
     } catch (err) {
       setSpacieBanner({ type: "error", text: err.message });
     } finally {
+      setSpacieSyncText("");
       setSpacieBusy(false);
     }
   }
@@ -1664,7 +1720,7 @@ export default function App() {
                       <ExternalLink size={12} />
                     </div>
                     <div className="plugin-item-desc">
-                      Sync encrypted PDFs from your Spacie canvas.
+                      Sync encrypted PDFs, docs, and images from your Spacie canvas.
                     </div>
                   </div>
                 </a>
@@ -1688,9 +1744,9 @@ export default function App() {
               {spacieInfoOpen && (
                 <div className="plugin-info-box">
                   <div>
-                    <strong>Spacie</strong> is a visual workspace &amp; encrypted PDF organizer.
-                    Connect it once to automatically sync your saved Spacie PDFs into AskBase for
-                    AI Q&amp;A.
+                    <strong>Spacie</strong> is a visual workspace &amp; encrypted file organizer.
+                    Connect it once to automatically sync your saved Spacie PDFs, docs, and images
+                    (via OCR) into AskBase for AI Q&amp;A.
                   </div>
                   <a
                     href={
@@ -1727,7 +1783,7 @@ export default function App() {
                       disabled={spacieBusy}
                       onClick={handleSyncSpacie}
                     >
-                      {spacieBusy ? "Syncing..." : "Sync Now"}
+                      {spacieBusy ? spacieSyncText || "Syncing..." : "Sync Now"}
                     </button>
                     <button
                       type="button"
@@ -1767,7 +1823,7 @@ export default function App() {
                       className="mini-btn primary"
                       disabled={spacieBusy || !spacieUrlInput.trim() || !spacieTokenInput.trim()}
                     >
-                      {spacieBusy ? "Connecting..." : "Connect & Sync"}
+                      {spacieBusy ? spacieSyncText || "Connecting..." : "Connect & Sync"}
                     </button>
                     <button
                       type="button"

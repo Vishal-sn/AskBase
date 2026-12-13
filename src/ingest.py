@@ -106,6 +106,9 @@ def ingest_text_bytes(
     user_id=None,
     db_client=None,
     replace=False,
+    source="upload",
+    external_id=None,
+    source_tab_name=None,
 ):
     """Ingest pre-extracted UTF-8 text bytes (e.g. from browser OCR) under document_name."""
     safe_name = Path(document_name).name
@@ -116,6 +119,9 @@ def ingest_text_bytes(
         user_id=user_id,
         db_client=db_client,
         replace=replace,
+        source=source,
+        external_id=external_id,
+        source_tab_name=source_tab_name,
     )
 
 
