@@ -178,6 +178,31 @@ class TestLLMAndQA(unittest.TestCase):
         self.assertEqual(result["sources"][0]["document_name"], "sample.pdf")
         self.assertEqual(result["sources"][0]["page_number"], 2)
 
+    def test_match_knowledge_base_files_detects_fetch_requests(self):
+        docs = [
+            {"document_name": "Creta Insurance.pdf", "pages": 2, "chunks": 5, "source": "spacie", "source_tab_name": "Tab 2"},
+            {"document_name": "Receipt Scan.png", "pages": 1, "chunks": 2, "source": "upload"},
+        ]
+
+        is_req, matches = qa.match_knowledge_base_files("can you send me pdf", docs)
+        self.assertTrue(is_req)
+        self.assertEqual([d["document_name"] for d in matches], ["Creta Insurance.pdf"])
+
+        is_req_named, matches_named = qa.match_knowledge_base_files("send me receipt scan", docs)
+        self.assertTrue(is_req_named)
+        self.assertEqual([d["document_name"] for d in matches_named], ["Receipt Scan.png"])
+
+        is_req_kb, matches_kb = qa.match_knowledge_base_files("fetch files in knowledge base", docs)
+        self.assertTrue(is_req_kb)
+        self.assertEqual(len(matches_kb), 2)
+
+        is_req_qa, matches_qa = qa.match_knowledge_base_files("when will creta insurance end", docs)
+        self.assertFalse(is_req_qa)
+        self.assertEqual(matches_qa, [])
+
+        is_req_summary, _ = qa.match_knowledge_base_files("summarize the pdf", docs)
+        self.assertFalse(is_req_summary)
+
 
 if __name__ == "__main__":
     unittest.main()

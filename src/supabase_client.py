@@ -132,7 +132,9 @@ def search_chunks(query_embedding, match_count=5, client=None):
 def list_documents(user_id=None, client=None):
     """Return distinct indexed documents with page, chunk, and source metadata."""
     db = client or supabase
-    query = db.table("document_chunks").select("document_name, page_number, source, source_tab_name")
+    query = db.table("document_chunks").select(
+        "document_name, page_number, source, source_tab_name, external_id"
+    )
     if user_id:
         query = query.eq("user_id", user_id)
     response = query.execute()
@@ -151,6 +153,7 @@ def list_documents(user_id=None, client=None):
                 "chunks": 0,
                 "source": row.get("source") or "upload",
                 "source_tab_name": row.get("source_tab_name"),
+                "external_id": row.get("external_id"),
             },
         )
         entry["chunks"] += 1
@@ -160,6 +163,8 @@ def list_documents(user_id=None, client=None):
             entry["source"] = "spacie"
             if row.get("source_tab_name"):
                 entry["source_tab_name"] = row["source_tab_name"]
+            if row.get("external_id"):
+                entry["external_id"] = row["external_id"]
 
     docs = [
         {
@@ -168,11 +173,34 @@ def list_documents(user_id=None, client=None):
             "chunks": entry["chunks"],
             "source": entry["source"],
             "source_tab_name": entry["source_tab_name"],
+            "external_id": entry["external_id"],
         }
         for entry in grouped.values()
     ]
     docs.sort(key=lambda d: d["document_name"].lower())
     return docs
+
+
+def get_document_text(document_name, user_id=None, client=None):
+    """Reconstruct stored text chunks for a document ordered by page."""
+    db = client or supabase
+    query = (
+        db.table("document_chunks")
+        .select("page_number, content")
+        .eq("document_name", document_name)
+    )
+    if user_id:
+        query = query.eq("user_id", user_id)
+    response = query.order("page_number", desc=False).execute()
+    rows = response.data or []
+    if not rows:
+        return None
+    parts = []
+    for row in rows:
+        text = (row.get("content") or "").strip()
+        if text:
+            parts.append(text)
+    return "\n\n".join(parts)
 
 
 def document_exists(document_name, user_id=None, client=None):

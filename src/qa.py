@@ -1,6 +1,130 @@
 import argparse
+from pathlib import Path
+import re
+from src.document_loader import IMAGE_EXTENSIONS
 from src.retriever import format_context, retrieve_chunks
 from src.llm import generate_answer
+
+_TRANSFER_VERBS = (
+    "send",
+    "give",
+    "get",
+    "fetch",
+    "download",
+    "export",
+    "share",
+    "pull",
+    "bring",
+    "show",
+    "list",
+)
+_FILE_NOUNS = (
+    "pdf",
+    "pdfs",
+    "file",
+    "files",
+    "doc",
+    "docs",
+    "document",
+    "documents",
+    "image",
+    "images",
+    "photo",
+    "photos",
+    "scan",
+    "scans",
+    "knowledge base",
+    "kb",
+)
+_QA_INDICATORS = (
+    "summarize",
+    "summary",
+    "explain",
+    "about",
+    "takeaways",
+    "mention",
+    "mean",
+    "why ",
+    "how ",
+    "when ",
+    "who ",
+    "compare",
+    "difference",
+    "inside",
+)
+
+
+def _tokenize(text):
+    return [t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(t) >= 2]
+
+
+def looks_like_file_request(question):
+    """Quick pre-check for whether a prompt may be asking to fetch/list Knowledge Base files."""
+    q = (question or "").strip().lower()
+    if not q:
+        return False
+    has_transfer_verb = any(re.search(rf"\b{re.escape(v)}\b", q) for v in _TRANSFER_VERBS)
+    has_kb_phrase = "knowledge base" in q or bool(
+        re.search(r"\b(my|all)\s+(files|pdfs|docs|documents|images)\b", q)
+    )
+    looks_like_qa = any(ind in q for ind in _QA_INDICATORS)
+    if looks_like_qa and not ("download" in q or has_kb_phrase):
+        return False
+    return has_kb_phrase or has_transfer_verb
+
+
+def match_knowledge_base_files(question, documents):
+    """Detect whether the user wants to fetch/download Knowledge Base files and return matches.
+
+    Returns (is_file_request, matched_documents).
+    """
+    q = (question or "").strip().lower()
+    if not q:
+        return False, []
+
+    docs = list(documents or [])
+    explicit_download = any(v in q for v in ("download", "fetch file", "export file", "send me", "give me"))
+    has_transfer_verb = any(re.search(rf"\b{re.escape(v)}\b", q) for v in _TRANSFER_VERBS)
+    has_file_noun = any(re.search(rf"\b{re.escape(n)}\b", q) for n in _FILE_NOUNS)
+    has_kb_phrase = "knowledge base" in q or bool(re.search(r"\b(my|all)\s+(files|pdfs|docs|documents|images)\b", q))
+    looks_like_qa = any(ind in q for ind in _QA_INDICATORS)
+
+    # Check direct filename / tab matches
+    q_tokens = set(_tokenize(q))
+    matched_by_name = []
+    for doc in docs:
+        name = doc.get("document_name") or ""
+        stem = Path(name).stem
+        if name.lower() in q or (len(stem) >= 3 and stem.lower() in q):
+            matched_by_name.append(doc)
+            continue
+        name_tokens = [t for t in _tokenize(stem) if t not in {"pdf", "docx", "txt", "png", "jpg", "jpeg"}]
+        tab_tokens = _tokenize(doc.get("source_tab_name") or "")
+        combined = set(name_tokens) | set(tab_tokens)
+        if combined and len(combined & q_tokens) >= max(1, min(2, len(combined))):
+            if has_transfer_verb:
+                matched_by_name.append(doc)
+
+    if looks_like_qa and not ("download" in q or has_kb_phrase or (explicit_download and has_file_noun)):
+        return False, []
+
+    if not (has_kb_phrase or (has_transfer_verb and (has_file_noun or matched_by_name))):
+        return False, []
+
+    if matched_by_name:
+        return True, matched_by_name
+
+    if re.search(r"\bpdfs?\b", q):
+        pdf_docs = [d for d in docs if (d.get("document_name") or "").lower().endswith(".pdf")]
+        return True, pdf_docs if pdf_docs else docs
+
+    if re.search(r"\b(images?|photos?|scans?|png|jpe?g|webp)\b", q):
+        img_docs = [
+            d for d in docs if Path(d.get("document_name") or "").suffix.lower() in IMAGE_EXTENSIONS
+        ]
+        return True, img_docs
+
+    return True, docs
 
 
 def answer_question(question, match_count=5, min_similarity=None, model=None, db_client=None):

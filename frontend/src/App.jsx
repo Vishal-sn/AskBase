@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Copy,
   Database,
+  Download,
   ExternalLink,
   FileText,
   Info,
@@ -190,6 +191,7 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [copiedIndex, setCopiedIndex] = useState(null);
   const [expandedSource, setExpandedSource] = useState({});
+  const [downloadingFile, setDownloadingFile] = useState(null);
   const [splashPhase, setSplashPhase] = useState("active");
   const [theme, setTheme] = useState(() => {
     try {
@@ -843,6 +845,51 @@ export default function App() {
     }
   }
 
+  async function handleDownloadKnowledgeFile(documentName, mode = "download") {
+    const busyKey = `${documentName}:${mode}`;
+    if (downloadingFile === busyKey) return;
+    setDownloadingFile(busyKey);
+    try {
+      const encoded = encodeURIComponent(documentName);
+      const query = mode === "open" ? "?inline=1" : "";
+      const res = await fetch(apiUrl(`/api/documents/download/${encoded}${query}`), {
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Failed to fetch ${documentName}`);
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get("content-disposition") || "";
+      const match = disp.match(/filename="?([^";]+)"?/i);
+      const filename = match ? match[1] : documentName;
+      const blobUrl = URL.createObjectURL(blob);
+      if (mode === "open") {
+        const win = window.open(blobUrl, "_blank", "noopener,noreferrer");
+        if (!win) {
+          const a = document.createElement("a");
+          a.href = blobUrl;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+      } else {
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch (err) {
+      setUploadBanner({ type: "error", text: err.message });
+    } finally {
+      setDownloadingFile(null);
+    }
+  }
+
   async function submitQuestion(text) {
     const cleaned = text.trim();
     if (!cleaned || asking) return;
@@ -877,6 +924,7 @@ export default function App() {
           role: "assistant",
           content: data.answer,
           sources: data.sources || [],
+          files: data.files || [],
         },
       ]);
       await fetchChats();
@@ -1333,15 +1381,28 @@ export default function App() {
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        className="icon-btn danger"
-                        style={{ width: 28, height: 28 }}
-                        title={`Delete ${doc.document_name}`}
-                        onClick={() => setConfirmDelete(doc.document_name)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <div className="doc-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 28, height: 28 }}
+                          title={`Download ${doc.document_name}`}
+                          aria-label={`Download ${doc.document_name}`}
+                          disabled={downloadingFile === `${doc.document_name}:download`}
+                          onClick={() => handleDownloadKnowledgeFile(doc.document_name, "download")}
+                        >
+                          <Download size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          style={{ width: 28, height: 28 }}
+                          title={`Delete ${doc.document_name}`}
+                          onClick={() => setConfirmDelete(doc.document_name)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     )}
                   </li>
                 ))}
@@ -1510,6 +1571,12 @@ export default function App() {
                 );
               }
 
+              const rawSources = msg.sources || [];
+              const fileAttachments = msg.files?.length
+                ? msg.files
+                : rawSources.filter((s) => s.kind === "file");
+              const textSources = rawSources.filter((s) => s.kind !== "file");
+
               return (
                 <div key={idx} className="msg-row">
                   <div className="assistant-block">
@@ -1521,6 +1588,57 @@ export default function App() {
                         <ReactMarkdown>{msg.content}</ReactMarkdown>
                       </div>
 
+                      {fileAttachments.length > 0 && (
+                        <div className="chat-files-list">
+                          {fileAttachments.map((fileItem, fIdx) => {
+                            const docName = fileItem.document_name;
+                            const isOpenBusy = downloadingFile === `${docName}:open`;
+                            const isDlBusy = downloadingFile === `${docName}:download`;
+                            return (
+                              <div key={`${docName}-${fIdx}`} className="chat-file-card">
+                                <div className="chat-file-info">
+                                  <FileText size={16} className="chat-file-icon" />
+                                  <div className="chat-file-meta">
+                                    <div className="chat-file-name" title={docName}>
+                                      {docName}
+                                    </div>
+                                    <div className="doc-meta">
+                                      {fileItem.pages || 1}p • {fileItem.chunks || 0} chunks
+                                      {fileItem.source === "spacie" && (
+                                        <span className="spacie-tag">
+                                          Spacie
+                                          {fileItem.source_tab_name ? ` • ${fileItem.source_tab_name}` : ""}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="chat-file-actions">
+                                  <button
+                                    type="button"
+                                    className="mini-btn"
+                                    disabled={isOpenBusy || isDlBusy}
+                                    onClick={() => handleDownloadKnowledgeFile(docName, "open")}
+                                  >
+                                    <ExternalLink size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />
+                                    {isOpenBusy ? "Opening..." : "Open"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="mini-btn primary"
+                                    disabled={isOpenBusy || isDlBusy}
+                                    onClick={() => handleDownloadKnowledgeFile(docName, "download")}
+                                  >
+                                    <Download size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />
+                                    {isDlBusy ? "Fetching..." : "Download"}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       <div className="assistant-actions">
                         <button
                           type="button"
@@ -1531,7 +1649,7 @@ export default function App() {
                           {copiedIndex === idx ? "Copied" : "Copy"}
                         </button>
 
-                        {msg.sources?.length > 0 && (
+                        {textSources.length > 0 && (
                           <button
                             type="button"
                             className="action-chip"
@@ -1544,15 +1662,15 @@ export default function App() {
                           >
                             <FileText size={13} />
                             {selectedSourceIdx
-                              ? `Hide sources (${msg.sources.length})`
-                              : `Sources (${msg.sources.length})`}
+                              ? `Hide sources (${textSources.length})`
+                              : `Sources (${textSources.length})`}
                           </button>
                         )}
                       </div>
 
-                      {msg.sources?.length > 0 && selectedSourceIdx && (
+                      {textSources.length > 0 && selectedSourceIdx && (
                         <div className="sources-list">
-                          {msg.sources.map((src, sIdx) => (
+                          {textSources.map((src, sIdx) => (
                             <div key={sIdx} className="source-card">
                               <div className="source-head">
                                 <span>

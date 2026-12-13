@@ -285,6 +285,82 @@ class TestIngestAndAPI(unittest.IsolatedAsyncioTestCase):
         self.assertIn("temporarily overloaded", resp.json()["error"].lower())
         mock_create.assert_not_called()
 
+    async def test_ask_fetches_kb_files_and_download_endpoint_serves_spacie_and_local_files(self):
+        docs = [
+            {
+                "document_name": "Creta Insurance.pdf",
+                "pages": 2,
+                "chunks": 4,
+                "source": "spacie",
+                "source_tab_name": "Tab 2",
+                "external_id": "spacie-item-1",
+            },
+            {
+                "document_name": "notes.txt",
+                "pages": 1,
+                "chunks": 1,
+                "source": "upload",
+                "source_tab_name": None,
+                "external_id": None,
+            },
+        ]
+        with patch.dict(os.environ, {"SPACIE_TOKEN_SECRET": "dl-secret"}), patch.object(
+            api, "get_user_from_token", return_value=FAKE_USER
+        ), patch.object(
+            api, "get_scoped_client", return_value=FAKE_DB
+        ), patch.object(
+            api, "list_documents", return_value=docs
+        ), patch.object(
+            api, "create_chat", return_value={"id": "chat-kb", "title": "can you send me pdf"}
+        ), patch.object(
+            api, "append_chat_exchange"
+        ) as mock_append, patch.object(
+            api, "answer_question"
+        ) as mock_qa, patch.object(
+            api,
+            "get_spacie_connection",
+            return_value={
+                "spacie_base_url": "https://spacie.example.com",
+                "token_encrypted": api.encrypt_token("spacie_pat_abc_123"),
+            },
+        ), patch.object(
+            api, "download_spacie_file", return_value=(b"%PDF-1.4 original", "application/pdf")
+        ) as mock_dl, patch.object(
+            api, "get_document_text", return_value="Stored local note text."
+        ):
+            transport = httpx.ASGITransport(app=api.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                headers = {"Authorization": "Bearer valid-token"}
+                ask_resp = await client.post(
+                    "/api/ask",
+                    headers=headers,
+                    json={"question": "can you send me pdf"},
+                )
+                spacie_dl_resp = await client.get(
+                    "/api/documents/download/Creta%20Insurance.pdf",
+                    headers=headers,
+                )
+                local_dl_resp = await client.get(
+                    "/api/documents/download/notes.txt",
+                    headers=headers,
+                )
+
+        self.assertEqual(ask_resp.status_code, 200)
+        mock_qa.assert_not_called()
+        mock_append.assert_called_once()
+        files = ask_resp.json()["files"]
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0]["document_name"], "Creta Insurance.pdf")
+
+        self.assertEqual(spacie_dl_resp.status_code, 200)
+        self.assertEqual(spacie_dl_resp.content, b"%PDF-1.4 original")
+        self.assertEqual(spacie_dl_resp.headers.get("content-type"), "application/pdf")
+        mock_dl.assert_called_once_with("https://spacie.example.com", "spacie_pat_abc_123", "spacie-item-1")
+
+        self.assertEqual(local_dl_resp.status_code, 200)
+        self.assertEqual(local_dl_resp.content, b"Stored local note text.")
+        self.assertIn("notes_extracted.txt", local_dl_resp.headers.get("content-disposition", ""))
+
     async def test_documents_and_chats_endpoints(self):
         docs = [{"document_name": "sample.pdf", "pages": 3, "chunks": 10}]
         chats = [{"id": "chat-1", "title": "First chat"}]

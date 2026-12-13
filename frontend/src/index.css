@@ -542,7 +542,11 @@ body,
   min-width: 0;
 }
 
-.doc-item > .icon-btn {
+.doc-item > .icon-btn,
+.doc-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   flex-shrink: 0;
 }
 
@@ -1332,6 +1336,59 @@ input[type="range"] {
   background: rgba(168, 199, 250, 0.14);
   border-color: var(--blue);
   color: var(--blue);
+}
+
+.chat-files-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-file-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chat-file-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-file-icon {
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.chat-file-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-file-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .sources-details {

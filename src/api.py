@@ -10,7 +10,7 @@ from starlette.staticfiles import StaticFiles
 from src.document_loader import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS
 from src.ingest import ingest_file_bytes, ingest_text_bytes
 from src.llm import extract_gemini_status_code
-from src.qa import answer_question
+from src.qa import answer_question, looks_like_file_request, match_knowledge_base_files
 from src.spacie_connector import (
     decrypt_token,
     download_spacie_file,
@@ -27,6 +27,7 @@ from src.supabase_client import (
     delete_spacie_connection,
     document_exists,
     get_chat_with_messages,
+    get_document_text,
     get_public_supabase_config,
     get_scoped_client,
     get_spacie_connection,
@@ -111,6 +112,58 @@ async def remove_document(request):
     except Exception as exc:
         return JSONResponse({"error": f"Failed to delete document: {exc}"}, status_code=500)
     return JSONResponse({"document_name": document_name, "deleted_chunks": deleted}, status_code=200)
+
+
+async def download_document(request):
+    user, db_client, err = await _require_user(request)
+    if err:
+        return err
+    document_name = Path(request.path_params.get("document_name", "").strip()).name
+    if not document_name:
+        return JSONResponse({"error": "Document name is required."}, status_code=400)
+
+    inline = (request.query_params.get("inline") or "").strip() == "1"
+    disposition = "inline" if inline else "attachment"
+
+    try:
+        docs = await run_in_threadpool(list_documents, user["id"], db_client)
+        doc = next((d for d in docs if d.get("document_name") == document_name), None)
+        if not doc:
+            return JSONResponse({"error": f"Document '{document_name}' not found."}, status_code=404)
+
+        if doc.get("source") == "spacie" and doc.get("external_id"):
+            conn = await run_in_threadpool(get_spacie_connection, user["id"], db_client)
+            if conn:
+                try:
+                    token = decrypt_token(conn.get("token_encrypted"))
+                    content, media_type = await run_in_threadpool(
+                        download_spacie_file,
+                        conn.get("spacie_base_url"),
+                        token,
+                        doc["external_id"],
+                    )
+                    safe_header_name = document_name.replace('"', "")
+                    return Response(
+                        content=content,
+                        media_type=media_type,
+                        headers={
+                            "Content-Disposition": f'{disposition}; filename="{safe_header_name}"'
+                        },
+                    )
+                except Exception:
+                    pass
+
+        text = await run_in_threadpool(get_document_text, document_name, user["id"], db_client)
+        if text is None:
+            return JSONResponse({"error": f"No stored content found for '{document_name}'."}, status_code=404)
+        txt_name = f"{Path(document_name).stem}_extracted.txt".replace('"', "")
+        return Response(
+            content=text.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'{disposition}; filename="{txt_name}"'},
+        )
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to download document: {exc}"}, status_code=500)
 
 
 async def upload_pdf(request):
@@ -321,12 +374,46 @@ async def ask_question(request):
                 return JSONResponse({"error": "Chat not found."}, status_code=404)
             chat_title = existing["chat"]["title"]
 
-        result = await run_in_threadpool(
-            answer_question,
-            question,
-            match_count=top_k,
-            db_client=db_client,
-        )
+        result = None
+        if looks_like_file_request(question):
+            docs = await run_in_threadpool(list_documents, user["id"], db_client)
+            is_file_req, matched_docs = match_knowledge_base_files(question, docs)
+            if is_file_req:
+                file_entries = [
+                    {
+                        "kind": "file",
+                        "document_name": doc["document_name"],
+                        "pages": doc.get("pages") or 0,
+                        "chunks": doc.get("chunks") or 0,
+                        "source": doc.get("source") or "upload",
+                        "source_tab_name": doc.get("source_tab_name"),
+                        "external_id": doc.get("external_id"),
+                    }
+                    for doc in matched_docs
+                ]
+                if not file_entries:
+                    reply = (
+                        "I couldn't find matching files in your Knowledge Base yet. "
+                        "Upload a file or sync with Spacie to add documents."
+                    )
+                elif len(file_entries) == 1:
+                    reply = f"Here is **{file_entries[0]['document_name']}** from your Knowledge Base:"
+                else:
+                    reply = f"Here are the **{len(file_entries)}** matching files from your Knowledge Base:"
+                result = {
+                    "question": question,
+                    "answer": reply,
+                    "sources": file_entries,
+                    "files": file_entries,
+                }
+
+        if result is None:
+            result = await run_in_threadpool(
+                answer_question,
+                question,
+                match_count=top_k,
+                db_client=db_client,
+            )
 
         if chat_id is None:
             short_title = question[:48] + ("..." if len(question) > 48 else "")
@@ -520,6 +607,7 @@ routes = [
     Route("/api/health", health, methods=["GET"]),
     Route("/api/auth/config", auth_config, methods=["GET"]),
     Route("/api/documents", get_documents, methods=["GET"]),
+    Route("/api/documents/download/{document_name:path}", download_document, methods=["GET"]),
     Route("/api/documents/{document_name:path}", remove_document, methods=["DELETE"]),
     Route("/api/upload", upload_pdf, methods=["POST"]),
     Route("/api/integrations/spacie", get_spacie_status, methods=["GET"]),
