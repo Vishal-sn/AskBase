@@ -180,13 +180,22 @@ class TestLLMAndQA(unittest.TestCase):
 
     def test_match_knowledge_base_files_detects_fetch_requests(self):
         docs = [
+            {"document_name": "Aadhaar.pdf", "pages": 1, "chunks": 9, "source": "spacie", "source_tab_name": "Tab 1"},
             {"document_name": "Creta Insurance.pdf", "pages": 2, "chunks": 5, "source": "spacie", "source_tab_name": "Tab 2"},
             {"document_name": "Receipt Scan.png", "pages": 1, "chunks": 2, "source": "upload"},
         ]
 
         is_req, matches = qa.match_knowledge_base_files("can you send me pdf", docs)
         self.assertTrue(is_req)
-        self.assertEqual([d["document_name"] for d in matches], ["Creta Insurance.pdf"])
+        self.assertEqual([d["document_name"] for d in matches], ["Aadhaar.pdf", "Creta Insurance.pdf"])
+
+        is_req_typo, matches_typo = qa.match_knowledge_base_files("send me aadhar pdf", docs)
+        self.assertTrue(is_req_typo)
+        self.assertEqual([d["document_name"] for d in matches_typo], ["Aadhaar.pdf"])
+
+        is_req_missing, matches_missing = qa.match_knowledge_base_files("send me driving license pdf", docs)
+        self.assertTrue(is_req_missing)
+        self.assertEqual(matches_missing, [])
 
         is_req_named, matches_named = qa.match_knowledge_base_files("send me receipt scan", docs)
         self.assertTrue(is_req_named)
@@ -194,7 +203,7 @@ class TestLLMAndQA(unittest.TestCase):
 
         is_req_kb, matches_kb = qa.match_knowledge_base_files("fetch files in knowledge base", docs)
         self.assertTrue(is_req_kb)
-        self.assertEqual(len(matches_kb), 2)
+        self.assertEqual(len(matches_kb), 3)
 
         is_req_qa, matches_qa = qa.match_knowledge_base_files("when will creta insurance end", docs)
         self.assertFalse(is_req_qa)

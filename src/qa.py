@@ -1,4 +1,5 @@
 import argparse
+from difflib import SequenceMatcher
 from pathlib import Path
 import re
 from src.document_loader import IMAGE_EXTENSIONS
@@ -52,10 +53,76 @@ _QA_INDICATORS = (
     "difference",
     "inside",
 )
+_FILE_REQUEST_STOPWORDS = set(_TRANSFER_VERBS) | {
+    "open",
+    "pdf",
+    "pdfs",
+    "file",
+    "files",
+    "doc",
+    "docs",
+    "document",
+    "documents",
+    "image",
+    "images",
+    "photo",
+    "photos",
+    "scan",
+    "scans",
+    "kb",
+    "knowledge",
+    "base",
+    "can",
+    "could",
+    "would",
+    "will",
+    "please",
+    "pls",
+    "me",
+    "my",
+    "the",
+    "this",
+    "that",
+    "all",
+    "any",
+    "every",
+    "from",
+    "in",
+    "into",
+    "on",
+    "of",
+    "to",
+    "for",
+    "with",
+    "you",
+    "your",
+    "here",
+    "back",
+    "which",
+    "what",
+    "is",
+    "are",
+    "it",
+}
+_EXT_TOKENS = {"pdf", "docx", "txt", "md", "csv", "json", "html", "htm", "png", "jpg", "jpeg", "webp", "bmp"}
 
 
 def _tokenize(text):
     return [t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(t) >= 2]
+
+
+def _collapse_repeats(token):
+    return re.sub(r"(.)\1+", r"\1", token)
+
+
+def _token_similarity(q_tok, doc_tok):
+    if q_tok == doc_tok:
+        return 1.0
+    if len(q_tok) >= 3 and len(doc_tok) >= 3 and _collapse_repeats(q_tok) == _collapse_repeats(doc_tok):
+        return 0.96
+    if len(q_tok) >= 4 and (q_tok in doc_tok or doc_tok in q_tok):
+        return 0.9
+    return SequenceMatcher(None, q_tok, doc_tok).ratio()
 
 
 def looks_like_file_request(question):
@@ -89,34 +156,61 @@ def match_knowledge_base_files(question, documents):
     has_kb_phrase = "knowledge base" in q or bool(re.search(r"\b(my|all)\s+(files|pdfs|docs|documents|images)\b", q))
     looks_like_qa = any(ind in q for ind in _QA_INDICATORS)
 
-    # Check direct filename / tab matches
-    q_tokens = set(_tokenize(q))
-    matched_by_name = []
+    q_all_tokens = _tokenize(q)
+    q_keywords = [t for t in q_all_tokens if t not in _FILE_REQUEST_STOPWORDS]
+
+    scored_matches = []
     for doc in docs:
         name = doc.get("document_name") or ""
         stem = Path(name).stem
         if name.lower() in q or (len(stem) >= 3 and stem.lower() in q):
-            matched_by_name.append(doc)
+            scored_matches.append((1.0, doc))
             continue
-        name_tokens = [t for t in _tokenize(stem) if t not in {"pdf", "docx", "txt", "png", "jpg", "jpeg"}]
-        tab_tokens = _tokenize(doc.get("source_tab_name") or "")
-        combined = set(name_tokens) | set(tab_tokens)
-        if combined and len(combined & q_tokens) >= max(1, min(2, len(combined))):
-            if has_transfer_verb:
-                matched_by_name.append(doc)
+
+        name_tokens = [t for t in _tokenize(stem) if t not in _EXT_TOKENS]
+        tab_text = (doc.get("source_tab_name") or "").lower()
+        tab_tokens = _tokenize(tab_text)
+        doc_tokens = set(name_tokens)
+        if tab_text and tab_text in q:
+            scored_matches.append((0.85, doc))
+            continue
+
+        if doc_tokens and q_keywords:
+            best_tok_score = max(
+                _token_similarity(qt, dt)
+                for qt in q_keywords
+                for dt in doc_tokens
+            )
+            if best_tok_score >= 0.78:
+                scored_matches.append((best_tok_score, doc))
+                continue
+
+        if tab_tokens and q_keywords:
+            if set(q_keywords) & set(tab_tokens):
+                scored_matches.append((0.8, doc))
 
     if looks_like_qa and not ("download" in q or has_kb_phrase or (explicit_download and has_file_noun)):
         return False, []
 
-    if not (has_kb_phrase or (has_transfer_verb and (has_file_noun or matched_by_name))):
+    if not (has_kb_phrase or (has_transfer_verb and (has_file_noun or scored_matches))):
         return False, []
 
-    if matched_by_name:
-        return True, matched_by_name
+    if scored_matches:
+        top_score = max(score for score, _ in scored_matches)
+        best_docs = [doc for score, doc in scored_matches if score >= top_score - 0.12]
+        if re.search(r"\bpdfs?\b", q):
+            pdf_only = [d for d in best_docs if (d.get("document_name") or "").lower().endswith(".pdf")]
+            if pdf_only:
+                best_docs = pdf_only
+        return True, best_docs
+
+    # User specified concrete filename words that did not match any Knowledge Base file
+    if q_keywords:
+        return True, []
 
     if re.search(r"\bpdfs?\b", q):
         pdf_docs = [d for d in docs if (d.get("document_name") or "").lower().endswith(".pdf")]
-        return True, pdf_docs if pdf_docs else docs
+        return True, pdf_docs
 
     if re.search(r"\b(images?|photos?|scans?|png|jpe?g|webp)\b", q):
         img_docs = [
